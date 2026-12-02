@@ -1,0 +1,13 @@
+# Whitelist: only the HW4 notebook and its code are versioned (no data, no course PDFs).
+/*
+!/.gitignore
+!/README.md
+!/MTH9871_HW4_Laferte_Smalhout.ipynb
+!/hw4/
+
+# never commit data or caches
+/hw4/cache/
+__pycache__/
+*.parquet
+.ipynb_checkpoints/
+.DS_Store
