@@ -131,3 +131,83 @@ def steady_state(A: np.ndarray, L: np.ndarray) -> np.ndarray:
     Lh = np.diag(np.sqrt(np.diag(L)))
     Lih = np.diag(1 / np.sqrt(np.diag(L)))
     return np.real(Lih @ sqrtm(Lh @ A @ Lh) @ Lih)
+
+
+# ----------------------------------------------------------------------------- Monte-Carlo of the policies
+def hedged_inputs(G: np.ndarray, J: dict, greeks: dict) -> tuple[np.ndarray, dict]:
+    """Delta-hedged book: drop the spot column of G and remove the linear (delta) part of each jump."""
+    lin = MULT * greeks["delta"] * greeks["S"]
+    return G[:, 1:], {j: v - lin * j for j, v in J.items()}
+
+
+def simulate(q0, G, cov_f, J, eta, l, Pi_t, t_grid, T, n_paths=10000, n_steps=130, dQ=10.0, seed=0):
+    """Simulate inventory and PnL of the book over [0, T] under deflection d = -Pi(t) q.
+
+    q0: initial positions (contracts); G: exposures to the factors of cov_f; J: jump PnL vectors;
+    l: liquidity (contracts per year per $); Pi_t: Riccati solution on t_grid, or None for no control.
+    Client flow per option: dM = sqrt(volume_rate * dQ) dW  (lecture: sigma_F^2 = lambda dQ^2).
+    PnL = sum_t q . dV  -  deflection cost  sum_t l d^2 dt  (the price concession on the induced flow).
+    """
+    rng = np.random.default_rng(seed)
+    n = len(q0)
+    dt = T / n_steps
+    chol = np.linalg.cholesky(cov_f * dt + 1e-18 * np.eye(len(cov_f)))
+    jumps = sorted(J)
+    eta_tot = sum(eta.values())
+    p_mag = np.array([eta[abs(j)] / (2 * eta_tot) for j in jumps])     # +/- equally likely
+    Jmat = np.array([J[j] for j in jumps])                             # (n_jumps, n)
+    q = np.tile(np.asarray(q0, float), (n_paths, 1))
+    pnl, cost = np.zeros(n_paths), np.zeros(n_paths)
+    return_q = []
+    for k in range(n_steps):
+        t = k * dt
+        if Pi_t is not None:
+            # implicit step  q+ = q + dt L d,  d = -Pi q+   ->  (I + dt L Pi) q+ = q
+            # (explicit Euler is unstable when dt l Pi > 2: very liquid lines have l ~ 1e6)
+            P = Pi_t[min(np.searchsorted(t_grid, t), len(t_grid) - 1)]
+            M = np.linalg.inv(np.eye(n) + dt * np.diag(l) @ P)
+            q_ctrl = q @ M.T
+            d = -q_ctrl @ P                                             # (paths, n), P symmetric
+        else:
+            d = np.zeros_like(q)
+        df = rng.standard_normal((n_paths, len(cov_f))) @ chol.T
+        dV = df @ G.T                                                   # diffusive value change per contract
+        nj = rng.poisson(eta_tot * dt, n_paths)
+        hit = nj > 0
+        if hit.any():
+            which = rng.choice(len(jumps), size=hit.sum(), p=p_mag)
+            dV[hit] += Jmat[which]
+        pnl += np.sum(q * dV, axis=1)
+        cost += np.sum(l * d ** 2, axis=1) * dt
+        flow = rng.standard_normal((n_paths, n)) * np.sqrt(FLOW_VOL2 * dt)
+        q = (q_ctrl if Pi_t is not None else q) + flow
+        return_q.append(np.abs(q).sum(axis=1).mean())
+    return dict(pnl=pnl - cost, gross=pnl, cost=cost, gross_inv=np.array(return_q))
+
+
+FLOW_VOL2 = None   # set by policy_comparison (per-option flow variance per year)
+
+
+def policy_comparison(q0, G, cov_f, J, eta, liq, gamma, gamma_J, T, n_paths=10000, seed=0):
+    """Run no control / diffusive Riccati / jump-overlay Riccati on the same random numbers."""
+    global FLOW_VOL2
+    l = liq.l.values
+    FLOW_VOL2 = np.maximum(liq.volume_day.values, 1.0) * 252 * 10.0   # lambda dQ^2 = volume_rate * dQ, dQ = 10
+    L = np.diag(l)
+    Om, OJ = G @ cov_f @ G.T, jump_cov(J, eta)
+    tg, P_d = solve_riccati(gamma * Om, L, T, 1000)
+    _, P_j = solve_riccati(gamma * Om + gamma_J * OJ, L, T, 1000)
+    out = {}
+    for name, P in [("no control", None), ("diffusive Riccati", P_d), ("Riccati + jump overlay", P_j)]:
+        out[name] = simulate(q0, G, cov_f, J, eta, l, P, tg, T, n_paths=n_paths, seed=seed)
+    return out
+
+
+def risk_table(res: dict) -> pd.DataFrame:
+    rows = {}
+    for name, r in res.items():
+        x = r["pnl"]
+        q01 = np.quantile(x, 0.01)
+        rows[name] = {"mean PnL": x.mean(), "std PnL": x.std(), "VaR 1%": -q01, "ES 1% (avg loss in worst 1%)": -x[x <= q01].mean(),
+                      "deflection cost": r["cost"].mean(), "avg gross inventory (contracts)": r["gross_inv"].mean()}
+    return pd.DataFrame(rows).T

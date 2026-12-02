@@ -61,7 +61,30 @@
 \end{frame}
 
 % ------------------------------------------------------------------------------------------
-\begin{frame}{3. Q2 --- the reconciliation residual, and the leak we found}
+\begin{frame}{3. Part 1 --- PnL through the day: unhedged vs delta-hedged}
+  \centering
+  \includegraphics[width=0.92\linewidth]{pnl_day.png}\\[2pt]
+  \small
+  \begin{itemize}
+    \item Both start at the entry edge ($-\$2{,}423$: spread crossed $+$ fees, booked once).
+    \item \textbf{Unhedged}: swings by up to $\$15$k with the spot (net long $+6{,}800$ shares of delta).
+    \item \textbf{Delta-hedged}: stays within a few hundred \$ of the edge --- what is left is vol-surface risk.
+  \end{itemize}
+\end{frame}
+
+% ------------------------------------------------------------------------------------------
+\begin{frame}{4. Q1/Q3 --- PnL decomposition hour by hour}
+  \centering
+  \includegraphics[width=0.95\linewidth]{decomposition.png}\\[0pt]
+  \small
+  \begin{itemize}
+    \item \textbf{Unhedged}: Delta is $\approx106\%$ of the PnL variance --- every hour is a spot bet.
+    \item \textbf{Delta-hedged}: the vol surface --- skew 35\%, level 30\%, smile roll 30\%; Gamma only 2\%, Theta tiny intraday. Skew and spot--vol matter as much as the level $\Rightarrow$ the risk to control is a \emph{joint spot/vol move}, worst as a gap.
+  \end{itemize}
+\end{frame}
+
+% ------------------------------------------------------------------------------------------
+\begin{frame}{5. Q2 --- the reconciliation residual, and the leak we found}
   \small
   \begin{columns}[T]
     \column{0.52\textwidth}
@@ -87,18 +110,7 @@
 \end{frame}
 
 % ------------------------------------------------------------------------------------------
-\begin{frame}{4. Q3 --- what drives the PnL variance?}
-  \centering
-  \includegraphics[width=0.93\linewidth]{attribution.png}\\[2pt]
-  \small
-  \begin{itemize}
-    \item \textbf{Unhedged}: Delta $\approx106\%$ (net $+6{,}800$ shares) --- as expected.
-    \item \textbf{Delta-hedged}: the vol surface --- skew 35\%, level 30\%, smile roll 30\%; Gamma only 2\%. Skew and spot--vol matter as much as the level: the risk to control is a \emph{joint spot/vol move}.
-  \end{itemize}
-\end{frame}
-
-% ------------------------------------------------------------------------------------------
-\begin{frame}{5. Part 2 --- why a jump overlay (extension C)}
+\begin{frame}{6. Part 2 --- why a jump overlay (extension C)}
   \small
   \begin{columns}[T]
     \column{0.44\textwidth}
@@ -133,54 +145,38 @@
 \end{frame}
 
 % ------------------------------------------------------------------------------------------
-\begin{frame}{6. Jump overlay --- results}
+\begin{frame}{7. Does the control pay off? Monte-Carlo of the book over 5 days}
   \centering
-  \includegraphics[width=0.9\linewidth]{jumps.png}\\
-  \small
+  \includegraphics[width=0.95\linewidth]{mc.png}\\[0pt]
+  \footnotesize
+  10{,}000 paths, 15-min steps: calibrated diffusion $+$ $\pm10/20\%$ jumps, random client flow, lean $d^*=-\Pi q$ (implicit step), lean cost $l\,d^2dt$ deducted.
   \begin{itemize}
-    \item Book: $-\$135$k at $-10\%$, $-\$284$k at $-20\%$; jump risk $\$24.5$k/day $>$ diffusive $\$18.7$k/day.
-    \item Deflection $2.4$--$6\times$ larger; soft limits $\psi/\Pi_{ii}$ $3$--$48\times$ tighter, most on cheap OTM wings (tiny Greeks, huge gap PnL).
+    \item \textbf{ES 1\% (hedged)}: no control $\$2.0$M $\to$ diffusive Riccati $\$0.72$M $\to$ \alert{jump overlay $\$0.27$M}; std $\$351$k $\to$ $\$145$k $\to$ $\$51$k. Same ranking unhedged.
+    \item \textbf{Cost}: $\approx\$1.5$k of lean over 5 days and a slightly lower mean --- the premium for a $60\%$ smaller tail. Hedge and control are complements.
   \end{itemize}
 \end{frame}
 
 % ------------------------------------------------------------------------------------------
-\begin{frame}{7. Validation --- does it reduce to the known solution?}
+\begin{frame}{8. Validation, what it buys, what it costs}
   \begin{columns}[T]
-    \column{0.5\textwidth}
-    \includegraphics[width=\linewidth]{validation.png}
-    \column{0.48\textwidth}
+    \column{0.42\textwidth}
+    \includegraphics[width=\linewidth]{validation.png}\\
+    \scriptsize
+    $\eta_J\to0$: $\|\Pi_J-\Pi_{diff}\|\to0$ ($5\cdot10^{-15}$ at 0); slope $\tfrac12$ because $\Omega$ has rank 3 for 15 options, slope 1 with full-rank $\Omega$ (0.98). Near horizon $\Pi\approx A(T-t)$ ($2\cdot10^{-3}$); steady state $\Pi_{ss}=L^{-\frac12}(L^{\frac12}AL^{\frac12})^{\frac12}L^{-\frac12}$ within 0.6\%.
+    \column{0.56\textwidth}
     \small
-    \begin{itemize}
-      \item $\eta_J\to0$ or $\gamma_J\to0$: $\|\Pi_J-\Pi_{diff}\|\to0$, exactly $5\cdot10^{-15}$ at 0.
-      \item Rate: $\Pi\sim\sqrt A$; $\Omega$ has rank 3 for 15 options $\Rightarrow$ slope $\tfrac12$ (0.50); with a full-rank $\Omega$, slope 1 (0.98).
-      \item Near horizon: $\Pi\approx A\,(T-t)$, error $2\cdot10^{-3}$.
-      \item Steady state: $\Pi_{ss}=L^{-\frac12}(L^{\frac12}AL^{\frac12})^{\frac12}L^{-\frac12}$; $\Pi(0)$ within 0.6\%, $\|\Pi_{ss}L\Pi_{ss}-A\|/\|A\|=2\cdot10^{-15}$.
-    \end{itemize}
-  \end{columns}
-\end{frame}
-
-% ------------------------------------------------------------------------------------------
-\begin{frame}{8. What it buys, what it costs --- and next}
-  \small
-  \begin{columns}[T]
-    \column{0.48\textwidth}
     \textbf{Buys}
     \begin{itemize}
-      \item Tail risk priced \emph{continuously} into the lean, not only at a hard limit.
-      \item Portfolio-aware: full revaluation nets offsetting wings, penalises concentrated ones.
-      \item Same Riccati, solves in $<1$\,s; value function prices any trade: accept $\delta q$ iff $E+v(q+\delta q)\ge v(q)$.
+      \item Tail risk priced \emph{continuously} into the lean; soft limits $3$--$48\times$ tighter on cheap OTM wings.
+      \item Portfolio-aware (full revaluation); same Riccati, $<1$\,s; value function prices any trade: accept $\delta q$ iff $E+v(q+\delta q)\ge v(q)$.
     \end{itemize}
-    \column{0.48\textwidth}
     \textbf{Costs}
     \begin{itemize}
-      \item Jump sizes, vol shock, $\eta$ split, $\gamma_J$: hard to calibrate (1 month of data).
-      \item $\Omega_J$ depends on book and spot: recompute as they move.
-      \item Scenario blind spots ($\pm15\%$!) $\Rightarrow$ keep hard position limits.
-      \item One-day liquidity estimates are noisy.
+      \item Jump sizes, vol shock, $\eta$ split, $\gamma_J$: hard to calibrate on one month.
+      \item $\Omega_J$ moves with book and spot; scenario blind spots ($\pm15\%$) $\Rightarrow$ keep hard limits.
     \end{itemize}
+    \textbf{Next}: real weights via the value function; walk-forward RV on the 8-name PCA (3 factors, 91\%).
   \end{columns}
-  \vspace{6pt}
-  \textbf{Next}: choose the real weights with the value function; cross-sectional PCA of 8 surfaces over a month (3 factors, 91\%) for relative-value trades on residual $z$-scores, walk-forward.
 \end{frame}
 
 \end{document}

@@ -510,21 +510,81 @@ pd.DataFrame(tab).round(2)
 """)
 
 code(r"""
-fig = make_subplots(rows=1, cols=2, shared_yaxes=False, subplot_titles=list(att), horizontal_spacing=0.08)
-groups = {"Delta": ["Delta"], "Gamma (impl.−real.)": ["Gamma: implied-realised"], "Theta (fwd/financing)": ["Theta: forward/financing"],
-          "Vega level": ["Vega: level"], "Vega skew+kurt+shape": ["Vega: skew", "Vega: kurtosis", "Vega: shape (other)"],
-          "Vega smile roll": ["Vega: smile roll"], "Vanna+Volga": ["Vanna", "Volga"]}
-pal = ["#1f4e99", "#d1495b", "#edae49", "#00798c", "#66a182", "#8d6a9f", "#999999"]
-for c, (name, A) in enumerate(att.items(), start=1):
+# --- shared look for the Part 1 charts
+GROUPS = {"Delta": ["Delta"],
+          "Gamma (implied − realised)": ["Gamma: implied-realised"],
+          "Theta (forward/financing)": ["Theta: forward/financing"],
+          "Vega level": ["Vega: level"],
+          "Vega skew": ["Vega: skew"],
+          "Vega kurtosis + shape": ["Vega: kurtosis", "Vega: shape (other)"],
+          "Vega smile roll": ["Vega: smile roll"],
+          "Vanna + Volga": ["Vanna", "Volga"]}
+GCOL = dict(zip(GROUPS, ["#1f4e99", "#d1495b", "#edae49", "#00798c", "#66a182", "#8d6a9f", "#7fb3d5", "#999999"]))
+CASES = {"unhedged": "#999999", "delta-hedged": "#1f4e99"}
+
+# --- Figure 1: total PnL through the day, unhedged vs delta-hedged (spot below, same time axis)
+fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.72, 0.28], vertical_spacing=0.05,
+                    subplot_titles=["Book PnL through the day, net of fees (edge booked at 09:45)", "NVDA spot"])
+for name, A in att.items():
     x = pd.to_datetime(A.time)
-    for (g, cols), colr in zip(groups.items(), pal):
+    y = edge + A.actual.cumsum()
+    fig.add_trace(go.Scatter(x=x, y=y, mode="lines", name=name, line=dict(color=CASES[name], width=2.5),
+                             hovertemplate=name + "<br>%{x|%H:%M}<br>PnL %{y:,.0f} $<extra></extra>"), 1, 1)
+    fig.add_annotation(x=x.iloc[-1], y=y.iloc[-1], text=f"<b>{name}</b><br>{y.iloc[-1]:+,.0f} $", showarrow=False,
+                       xanchor="left", xshift=6, font=dict(color=CASES[name], size=11), row=1, col=1)
+fig.add_hline(y=edge, line=dict(color="gray", dash="dot", width=1), row=1, col=1,
+              annotation_text=f"edge at entry {edge:,.0f} $", annotation_position="bottom left")
+A0 = att["unhedged"]
+fig.add_trace(go.Scatter(x=pd.to_datetime(A0.time), y=A0.S, mode="lines", line=dict(color="#222222", width=1.5),
+                         showlegend=False, hovertemplate="%{x|%H:%M}<br>S = %{y:.2f}<extra></extra>"), 2, 1)
+fig.update_yaxes(title_text="$", tickformat=",.0f", row=1, col=1)
+fig.update_yaxes(title_text="S", row=2, col=1)
+fig.update_layout(height=560, width=1000, template="plotly_white", margin=dict(r=140), hovermode="x unified",
+                  legend=dict(orientation="h", y=1.08, x=0))
+fig.show()
+""")
+
+md(r"""
+**Reading.** Both books start at the entry edge (−\$2.4k, the cost of crossing the spread plus fees). The **unhedged** book then swings by several thousand dollars with the spot: it is net long delta. The **delta-hedged** book stays within a few hundred dollars of its entry level. What is left is vol-surface risk, decomposed hour by hour below.
+""")
+
+code(r"""
+# --- Figure 2: decomposition through the day -- hourly PnL by bucket (stacked) + cumulative total
+fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08,
+                    subplot_titles=[f"{n}: PnL by bucket, per hour (bars) and cumulative (line)" for n in att])
+for r, (name, A) in enumerate(att.items(), start=1):
+    hour = pd.to_datetime(A.time).dt.floor("h")
+    H = pd.DataFrame({g: A[cols].sum(axis=1) for g, cols in GROUPS.items()}).groupby(hour.values).sum()
+    for g in GROUPS:
         if name == "delta-hedged" and g == "Delta": continue
-        fig.add_trace(go.Scatter(x=x, y=A[cols].sum(axis=1).cumsum(), mode="lines", name=g, legendgroup=g,
-                                 showlegend=c == 1, line=dict(color=colr, width=1.8)), 1, c)
-    fig.add_trace(go.Scatter(x=x, y=A.actual.cumsum(), mode="lines", name="actual (full reval)", legendgroup="act",
-                             showlegend=c == 1, line=dict(color="black", width=3, dash="dot")), 1, c)
-fig.update_yaxes(title_text="cumulative PnL ($, excl. edge)", col=1)
-fig.update_layout(height=480, width=1000, template="plotly_white", title="Cumulative PnL by Greek bucket — NVDA book, 2026-10-01")
+        fig.add_trace(go.Bar(x=H.index, y=H[g], name=g, marker_color=GCOL[g], legendgroup=g, showlegend=r == 1,
+                             hovertemplate=g + "<br>%{x|%H:00}–%{x|%H:59}<br>%{y:+,.0f} $<extra></extra>"), r, 1)
+    tot = H.sum(axis=1).cumsum()
+    fig.add_trace(go.Scatter(x=H.index, y=tot, mode="lines+markers", name="cumulative total", legendgroup="tot",
+                             showlegend=r == 1, line=dict(color="black", width=2.5),
+                             hovertemplate="cumulative %{y:+,.0f} $<extra></extra>"), r, 1)
+    fig.update_yaxes(title_text="$", tickformat=",.0f", row=r, col=1)
+fig.update_layout(barmode="relative", height=720, width=1000, template="plotly_white",
+                  legend=dict(orientation="h", y=-0.08), title="Where the PnL comes from, hour by hour")
+fig.show()
+""")
+
+code(r"""
+# --- Figure 3: end-of-day attribution, unhedged vs delta-hedged
+eod = pd.DataFrame({name: {g: A[cols].sum().sum() for g, cols in GROUPS.items()} for name, A in att.items()})
+eod.loc["Edge (net of fees)"] = edge
+eod.loc["residual"] = [A.residual.sum() for A in att.values()]
+order = ["Edge (net of fees)"] + list(GROUPS) + ["residual"]
+eod = eod.loc[order]
+fig = go.Figure()
+for name in att:
+    fig.add_trace(go.Bar(y=eod.index, x=eod[name], orientation="h", name=name, marker_color=CASES[name],
+                         text=[f"{v:+,.0f}" for v in eod[name]], textposition="outside",
+                         hovertemplate="%{y}<br>%{x:+,.0f} $<extra>" + name + "</extra>"))
+fig.update_yaxes(autorange="reversed")
+fig.update_xaxes(title_text="$ over the day", tickformat=",.0f")
+fig.update_layout(height=520, width=1000, template="plotly_white", barmode="group",
+                  title="End-of-day PnL attribution (sum = actual PnL, residual shown last)")
 fig.show()
 """)
 
@@ -717,6 +777,58 @@ err_ss = np.linalg.norm(P_jump[0] - P_ss) / np.linalg.norm(P_ss)
 print(f"near horizon: ‖Π(T−dt) − A dt‖/‖A dt‖ = {err_near:.2e}")
 print(f"steady state: ‖Π(0) − Π_ss‖/‖Π_ss‖ = {err_ss:.2%}  (and ‖Π_ss L Π_ss − A‖/‖A‖ = "
       f"{np.linalg.norm(P_ss @ L @ P_ss - A_jump) / np.linalg.norm(A_jump):.1e})")
+""")
+
+md(r"""
+## Does the control pay off? Monte-Carlo of the book over 5 days
+
+The Riccati gives a policy, $d^*=-\Pi q$. To see what it does to the **PnL**, we simulate the book for 5 trading days in 130 steps of 15 minutes, 10,000 paths, using the calibrated model:
+* **Market.** Factor moves drawn from $\Sigma_f$, plus compound-Poisson jumps of ±10% and ±20% at rates $\eta_{10}$ and $\eta_{20}$. Option values move by the exposures $G$, or by the full-revaluation jump PnL $J$ when a jump hits.
+* **Client flow.** Random client flow on every option, with $\sigma_F^2 = \lambda\,\delta Q^2$ = traded volume × 10 contracts.
+* **Lean.** The lean pulls the inventory back: $dq = L\,d\,dt + dM$. Its cost is the price concession on the flow it attracts, $l\,d^2\,dt$, which is subtracted from the PnL. The step is implicit, $(I+dt\,L\Pi)\,q^+ = q$, because very liquid lines make an explicit step unstable.
+* **Policies.** **No control** ($d=0$), **diffusive Riccati**, and **Riccati + jump overlay**, each on the **unhedged** book and on the **delta-hedged** book. For the hedged book, $\Omega$ and $\Omega_J$ are rebuilt without the delta part. All 6 cases use the same random numbers.
+""")
+
+code(r"""
+from jump_riccati import policy_comparison, risk_table, hedged_inputs
+G_h, J_h = hedged_inputs(G, J, greeks)
+mc = {"unhedged": policy_comparison(qv, G, cov_f, J, eta, liq, GAMMA, GAMMA_J, T_H, n_paths=10000, seed=0),
+      "delta-hedged": policy_comparison(qv, G_h, cov_f[1:, 1:], J_h, eta, liq, GAMMA, GAMMA_J, T_H, n_paths=10000, seed=0)}
+risk = pd.concat({k: risk_table(v) for k, v in mc.items()})
+risk.style.format("{:,.0f}")
+""")
+
+code(r"""
+POL = {"no control": "#999999", "diffusive Riccati": "#8fb0d9", "Riccati + jump overlay": "#1f4e99"}
+fig = make_subplots(rows=1, cols=2, column_widths=[0.58, 0.42], horizontal_spacing=0.1,
+                    subplot_titles=["Delta-hedged book: how often do we lose more than x?", "Average loss in the worst 1% of paths (ES 1%)"])
+xl = np.linspace(0, 1500, 300)
+for pol, colr in POL.items():
+    loss = -mc["delta-hedged"][pol]["pnl"] / 1e3
+    fig.add_trace(go.Scatter(x=xl, y=[(loss > v).mean() for v in xl], mode="lines", name=pol, line=dict(color=colr, width=2.5),
+                             legendgroup=pol, hovertemplate=pol + "<br>P(loss > %{x:,.0f} k$) = %{y:.2%}<extra></extra>"), 1, 1)
+fig.add_hline(y=0.01, line=dict(color="black", dash="dot", width=1), annotation_text="1%", row=1, col=1)
+for case, pat in [("unhedged", "/"), ("delta-hedged", "")]:
+    es = risk.loc[case]["ES 1% (avg loss in worst 1%)"] / 1e3
+    fig.add_trace(go.Bar(x=[f"{p}" for p in es.index], y=es.values, name=case, marker_color=[POL[p] for p in es.index],
+                         marker_pattern_shape=pat, text=[f"{v:,.0f}k" for v in es.values], textposition="outside",
+                         showlegend=False, hovertemplate=case + "<br>%{x}<br>ES 1% = %{y:,.0f} k$<extra></extra>",
+                         offsetgroup=case), 1, 2)
+fig.update_xaxes(title_text="loss over 5 days (k$)", row=1, col=1)
+fig.update_yaxes(title_text="probability of a larger loss", type="log", range=[-4, 0], row=1, col=1)
+fig.update_yaxes(title_text="k$", row=1, col=2)
+fig.update_layout(barmode="overlay", height=480, width=1000, template="plotly_white",
+                  legend=dict(orientation="h", y=-0.15), bargroupgap=0.1)
+fig.add_annotation(text="hatched = unhedged, plain = delta-hedged", xref="x2 domain", yref="y2 domain", x=0.5, y=1.02,
+                   showarrow=False, font=dict(size=10))
+fig.show()
+""")
+
+md(r"""
+**Result.**
+* **The jump overlay cuts the tail.** On the delta-hedged book, the average loss in the worst 1% of 5-day paths falls from about **\$2.0M with no control** to **\$0.72M with the diffusive Riccati** and **\$0.27M with the jump overlay**. The standard deviation falls from \$351k to \$145k to \$51k. The ranking is the same on the unhedged book, at larger amounts: \$3.1M, then \$0.78M, then \$0.42M. It is stable across random seeds: 0.24–0.27M with the overlay and 0.58–0.72M diffusive.
+* **What it costs.** Leaning harder costs more in price concessions (about \$1.5k over 5 days hedged, \$2.8k unhedged) and slightly lowers the mean PnL. That is the insurance premium for a 60% smaller tail.
+* **Delta hedging and risk control are complements.** The hedge removes the linear spot risk. The Riccati overlay controls what the hedge cannot: the inventory build-up and the non-linear jump PnL of the options.
 """)
 
 md(r"""
