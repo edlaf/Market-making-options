@@ -52,9 +52,10 @@
     \[
       \Theta+(r-q-b)S\Delta+\tfrac12\sigma^2S^2\Gamma=rV
     \]
-    \[
-      \tfrac12\Gamma dS^2+\Theta dt=\underbrace{\tfrac12\Gamma(dS^2-\sigma^2S^2dt)}_{\text{implied--realised}}+\underbrace{(rV-(r-q-b)S\Delta)dt}_{\text{forward/financing}}
-    \]
+    \begin{align*}
+      \tfrac12\Gamma dS^2+\Theta dt &= \underbrace{\tfrac12\Gamma(dS^2-\sigma^2S^2dt)}_{\text{implied--realised}}\\
+      &\quad+\underbrace{(rV-(r-q-b)S\Delta)\,dt}_{\text{forward/financing}}
+    \end{align*}
     \textbf{Vega} split exactly: smile roll $+$ level $+$ skew $+$ kurtosis $+$ shape (projection on $1,s,s^2$); plus Vanna, Volga, Rho, Borrow, Dividend.
   \end{columns}
 \end{frame}
@@ -100,23 +101,27 @@
 \begin{frame}{5. Part 2 --- why a jump overlay (extension C)}
   \small
   \begin{columns}[T]
-    \column{0.47\textwidth}
+    \column{0.44\textwidth}
     \textbf{The market is very volatile --- in gaps, not in diffusion.}\\[3pt]
-    \begin{tabular}{lcc}
+    \resizebox{\linewidth}{!}{%
+    \begin{tabular}{lcccc}
       \toprule
-      Sep 2026 & NVDA & TSLA / NFLX / VIX\\
+      Sep 2026 & NVDA & TSLA & NFLX & VIX\\
       \midrule
-      intraday vol & 18.6\% & \\
-      close-to-close vol & 27.3\% & 42\% / 37\% / 72\%\\
-      max overnight gap & 4.1\% & 5.6\% / 5.6\% / 8.0\%\\
-      kurtosis (5-min) & 108 & 110 / 197 / 39\\
+      intraday vol & 18.6\% & & & \\
+      close-to-close vol & 27.3\% & 42\% & 37\% & 72\%\\
+      max overnight gap & 4.1\% & 5.6\% & 5.6\% & 8.0\%\\
+      kurtosis (5-min) & 108 & 110 & 197 & 39\\
       \bottomrule
-    \end{tabular}\\[6pt]
+    \end{tabular}}\\[6pt]
     Half of NVDA's variance arrives overnight; event bumps in the surfaces (earnings).
-    \column{0.51\textwidth}
+    \column{0.53\textwidth}
     \textbf{Matrix Riccati for the whole book} ($q\in\mathbb R^{15}$):
     \[
-      \Pi'+\gamma\Omega+\gamma_J\Omega_J-\Pi L\Pi=0,\quad \Pi(T)=0,\quad d^*=-\Pi q
+      \Pi'+\gamma\Omega+\gamma_J\Omega_J-\Pi L\Pi=0,\qquad \Pi(T)=0
+    \]
+    \[
+      v(t,q)=u(t)+\tfrac12 q^\top\Pi(t)q,\qquad d^*=-\Pi q
     \]
     \begin{itemize}
       \item $\Omega=G\Sigma_fG^\top$: exposures to spot / ATM level / slope, intraday covariance.
