@@ -7,7 +7,8 @@ code = lambda s: cells.append(nbf.v4.new_code_cell(s.strip("\n")))
 
 md(r"""
 # Exercise Lecture 4 — PnL Attribution & Risk Control
-**MTH 9871 – Market Making** · Inventory and risk management
+**MTH 9871 – Market Making** · Inventory and risk management  
+*Laferte · Smalhout · Pakala*
 
 Part 1 attributes the PnL of an option book to its Greeks, and that attribution is only as good as the **implied-vol surface** used to mark the book. This first section therefore rebuilds the surface from Exercise 3 on fresh OPRA data, with one upgrade: Exercise 3 fitted a single expiry, but a book with several expiries needs a **surface that is also free of calendar arbitrage**.
 
