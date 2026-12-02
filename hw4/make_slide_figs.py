@@ -173,3 +173,42 @@ fig.tight_layout(); fig.savefig(os.path.join(OUT, "validation.png")); plt.close(
 pd.Series({"resid": att["delta-hedged"].residual.sum(), "maxstep": A.residual.abs().max(), "eta10": eta[0.10], "eta20": eta[0.20],
            **info}).to_csv(os.path.join(OUT, "numbers.csv"))
 print("figures written to", OUT)
+
+# 5. Q2: cumulative residual, raw parity borrow vs fixed daily borrow ----------------------
+st_raw = load_states(DAY, fixed_borrow=False)
+A_raw = attribute(st_raw, book, delta_hedged=True)
+A_fix = att["delta-hedged"]
+fig, ax = plt.subplots(figsize=(4.6, 2.7))
+ax.plot(pd.to_datetime(A_raw.time), A_raw.residual.cumsum(), color=RED, lw=2, label=f"raw parity borrow: {A_raw.residual.sum():+,.0f} $")
+ax.plot(pd.to_datetime(A_fix.time), A_fix.residual.cumsum(), color=BLUE, lw=2, label=f"fixed daily borrow: {A_fix.residual.sum():+,.2f} $")
+ax.axhline(0, color="black", lw=0.6)
+ax.set_ylabel("cumulative residual ($)"); ax.legend(fontsize=7, loc="lower left")
+ax.set_title("Reconciliation residual through the day", fontsize=9)
+ax.xaxis.set_major_formatter(matplotlib.dates.DateFormatter("%H:%M"))
+fig.tight_layout(); fig.savefig(os.path.join(OUT, "residual.png")); plt.close(fig)
+
+# 6. why jumps: share of daily variance that arrives overnight, per ticker ------------------
+from surface_panel import TICKERS, load_panel  # noqa: E402
+from jump_riccati import STEPS_PER_YEAR  # noqa: E402
+pn = load_panel(); pn["day"] = pd.to_datetime(pn.time).dt.normalize()
+rows = []
+for tk in [x for x in TICKERS if x != "VIX"]:     # VIX: no spot, the front future rolls -> not comparable
+    gg = pn[pn.ticker == tk].sort_values("time")
+    px = gg.F_near if tk == "VIX" else gg.S
+    gg = gg.assign(lp=np.log(px.values))
+    intra = gg.groupby("day").lp.diff().dropna().var() * STEPS_PER_YEAR
+    cc = np.log(gg.groupby("day").apply(lambda d: (d.F_near if tk == "VIX" else d.S).iloc[-1])).diff().dropna().var() * 252
+    rows.append((tk, np.sqrt(intra), np.sqrt(cc)))
+gv = pd.DataFrame(rows, columns=["ticker", "intraday", "close_close"]).set_index("ticker")
+gv["gap share"] = (1 - gv.intraday ** 2 / gv.close_close ** 2).clip(lower=0)
+fig, ax = plt.subplots(figsize=(4.6, 2.7))
+ix = np.arange(len(gv))
+ax.bar(ix - 0.2, gv.intraday * 100, 0.4, color="#8fb0d9", label="intraday (diffusion)")
+ax.bar(ix + 0.2, gv.close_close * 100, 0.4, color=BLUE, label="close-to-close (incl. gaps)")
+for i, (a_, s_) in enumerate(zip(gv.close_close, gv["gap share"])):
+    ax.text(i + 0.2, a_ * 100 + 1.5, f"{s_:.0%}", ha="center", fontsize=6.5, color=RED)
+ax.set_xticks(ix); ax.set_xticklabels(gv.index, fontsize=7); ax.set_ylabel("annualised vol (%)")
+ax.set_title("Realised vol, Sep 2026 (red: share of variance in overnight gaps)", fontsize=8)
+ax.legend(fontsize=7)
+fig.tight_layout(); fig.savefig(os.path.join(OUT, "gaps.png")); plt.close(fig)
+print(gv.round(3))
