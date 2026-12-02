@@ -425,14 +425,325 @@ md(r"""
 
 
 md(r"""
-# 2. Cross-sectional vol surfaces and PCA (8 underlyings)
+# 2. Part 1 — PnL attribution that reconciles
+
+**The book.** 15 NVDA options picked at random with a fixed seed (`random_book`, seed 7):
+* calls and puts, mostly OTM with some slightly ITM, across 7 expiries from 6 to 50 days;
+* strikes on the $5 grid, inside the quoted range of their expiry;
+* no deep ITM options: a European BS cannot price their early-exercise premium. A first draw included an 11-20 295 put whose European value, 62.67, is below its intrinsic value of 65.5.
+* sizes between 5 and 50 contracts, long and short.
+
+These are placeholder weights: every function below takes the book as an input, so the real weights can be swapped in later.
+
+**Day.** 2026-10-01, 75 snapshots every 5 minutes from 09:45 to 15:55. Each option is marked on the fitted surface of section 1 (cached spline fits).
+
+**Pricing.** Generalised Black–Scholes with carry:
+$$F = S\,e^{(r-q-b)\tau},\qquad V = e^{-r\tau}\,\text{Black76}(F,K,\sigma_{surf}(K),\tau),$$
+* $r = 4\%$ flat;
+* $q = 0$: NVDA pays \$0.01 a quarter, a 0.02% yield;
+* $b$ is one borrow rate per expiry, the **median over the day** of the parity-implied $b = r - q - \ln(F/S)/\tau$.
+
+Snapshot by snapshot, the parity forward of American options is noisy. On the 10-12 expiry, $F-S$ jumps between −\$0.18 and +\$0.44, so the implied $b$ would swing between −2% and +6% in 5 minutes. Borrow does not move like that intraday. Treating that noise as a risk factor was the leak in our first attribution (see Q2).
+
+**Fees and edge — decided once.** Every position is traded at 09:45 at the market: buy at the ask, sell at the bid, with a fee of \$0.65 per contract. The edge
+$$E = (tv_{t_0} - p_{t_0})\,\delta q - \text{fee}\,|\delta q|$$
+already contains the fee. **The reported PnL is net of fees**: Edge (net) + mark-to-model PnL. Fees appear in the Edge bucket and nowhere else.
+""")
+
+code(r"""
+from pnl_attribution import load_states, random_book, entry_edge, attribute, inputs, bs, BUCKETS, R, Q, MULT, FEE
+DAY = "20261001"
+states = load_states(DAY)
+T0 = min(states)
+book = random_book(states[T0])
+a0 = inputs(states[T0], book)
+theo0 = bs(a0["S"], book.K.values, a0["sig"], a0["tau"], R, Q, a0["b"], book.is_call.values)["V"]
+book_e = entry_edge(book, theo0, DAY, T0)
+show = book_e.assign(expiry=book_e.expiration.dt.date, type=np.where(book_e.is_call, "C", "P"), vol=a0["sig"], s=a0["s"])
+show[["expiry", "K", "type", "qty", "s", "vol", "bid", "ask", "trade_px", "theo", "fees", "edge_net"]].round(3)
+""")
+
+code(r"""
+print(f"Edge at inception: gross {((book_e.theo - book_e.trade_px) * book_e.qty * MULT).sum():,.0f} $, "
+      f"fees {book_e.fees.sum():,.0f} $, net {book_e.edge_net.sum():,.0f} $")
+""")
+
+md(r"""
+Crossing the spread on all 15 lines costs \$2,118 against theo, plus \$305 of fees, for an edge of **−\$2,423 net**, as expected for an aggressor. A market maker earns this edge instead of paying it. It is reported once, in the Edge bucket.
+
+## Q1 — Greek attribution
+
+For each 5-minute step $t_0 \to t_1$ and each option, with Greeks at $t_0$ (all analytic, checked against finite differences):
+
+| Bucket | Formula |
+|---|---|
+| Delta | $\Delta\,dS$ |
+| Gamma: implied − realised | $\tfrac12\Gamma\,(dS^2 - \sigma^2 S^2 dt)$ |
+| Theta: forward / financing | $(rV - (r-q-b)S\Delta)\,dt$ |
+| Vega: level, skew, kurtosis | $\text{vega}\times$ (projection of the smile change at fixed $s$ on $1$, $s$, $s^2$) |
+| Vega: shape (other) | vega × the part of the smile change that is not quadratic |
+| Vega: smile roll | vega × $[\sigma_0(s_1) - \sigma_0(s_0)]$, i.e. moving along the old smile because $F$, $\tau$ and $\sigma_{ATM}$ moved (sticky-strike effect) |
+| Vanna, Volga | $\text{vanna}\,dS\,d\sigma$, $\ \tfrac12\text{volga}\,d\sigma^2$ |
+| Rho, Borrow, Dividend | $\partial_r V\,dr$, $\ \partial_b V\,db$, $\ \partial_q V\,dq$ |
+
+The Gamma/Theta split uses the **full** carry identity
+$$\Theta + (r-q-b)S\Delta + \tfrac12\sigma^2S^2\Gamma = rV .$$
+It gives $\tfrac12\Gamma dS^2 + \Theta dt = \underbrace{\tfrac12\Gamma(dS^2-\sigma^2S^2dt)}_{\text{implied − realised}} + \underbrace{(rV-(r-q-b)S\Delta)\,dt}_{\text{forward/financing}}$ exactly. Without the $(r-q-b)S\Delta$ term, the carry would leak into the Gamma/Theta buckets.
+
+The vol change is split **exactly**: $\sigma_1(K)-\sigma_0(K) = \text{roll} + \text{level} + \text{skew} + \text{kurtosis} + \text{shape}$, so nothing is lost there.
+
+Rho, Borrow and Dividend are **zero intraday by construction**: $r$, $q$ and $b$ are constant within the day. They would only be non-zero across days.
+
+We run the attribution twice. **Unhedged** is the book alone. **Delta-hedged** adds a stock hedge rebalanced at every snapshot, whose PnL $-\Delta\,dS$ cancels the Delta bucket exactly.
+""")
+
+code(r"""
+att = {"unhedged": attribute(states, book), "delta-hedged": attribute(states, book, delta_hedged=True)}
+edge = book_e.edge_net.sum()
+tab = {}
+for name, A in att.items():
+    col = A[BUCKETS].sum()
+    tab[name] = pd.concat([pd.Series({"Edge (net of fees)": edge}), col,
+                           pd.Series({"= sum of buckets": edge + col.sum(), "actual PnL (full reval + edge)": edge + A.actual.sum(),
+                                      "residual": A.residual.sum()})])
+pd.DataFrame(tab).round(2)
+""")
+
+code(r"""
+fig = make_subplots(rows=1, cols=2, shared_yaxes=False, subplot_titles=list(att), horizontal_spacing=0.08)
+groups = {"Delta": ["Delta"], "Gamma (impl.−real.)": ["Gamma: implied-realised"], "Theta (fwd/financing)": ["Theta: forward/financing"],
+          "Vega level": ["Vega: level"], "Vega skew+kurt+shape": ["Vega: skew", "Vega: kurtosis", "Vega: shape (other)"],
+          "Vega smile roll": ["Vega: smile roll"], "Vanna+Volga": ["Vanna", "Volga"]}
+pal = ["#1f4e99", "#d1495b", "#edae49", "#00798c", "#66a182", "#8d6a9f", "#999999"]
+for c, (name, A) in enumerate(att.items(), start=1):
+    x = pd.to_datetime(A.time)
+    for (g, cols), colr in zip(groups.items(), pal):
+        if name == "delta-hedged" and g == "Delta": continue
+        fig.add_trace(go.Scatter(x=x, y=A[cols].sum(axis=1).cumsum(), mode="lines", name=g, legendgroup=g,
+                                 showlegend=c == 1, line=dict(color=colr, width=1.8)), 1, c)
+    fig.add_trace(go.Scatter(x=x, y=A.actual.cumsum(), mode="lines", name="actual (full reval)", legendgroup="act",
+                             showlegend=c == 1, line=dict(color="black", width=3, dash="dot")), 1, c)
+fig.update_yaxes(title_text="cumulative PnL ($, excl. edge)", col=1)
+fig.update_layout(height=480, width=1000, template="plotly_white", title="Cumulative PnL by Greek bucket — NVDA book, 2026-10-01")
+fig.show()
+""")
+
+md(r"""
+## Q2 — Reconciliation residual
+
+The residual is the full-revaluation PnL minus the sum of all buckets.
+
+* **First version, with the raw snapshot-by-snapshot parity borrow: −\$212 over the day, 22% of the delta-hedged PnL**, plus a Borrow bucket of +\$1,179 for a book whose borrow does not really move. That is not small.
+* **Finding the leak.** We revalued one input at a time (spot only, time only, vol only, borrow only) and compared each with its Taylor bucket (table below). Spot, time and vol match to within \$0.40. **Borrow does not: full revaluation +\$1,319 vs Taylor +\$1,179.** The noisy parity borrow jumps by several % in 5 minutes, so its second-order and cross terms are large, and it is not a risk the book carries.
+* **Fix**: hold borrow at its daily median per expiry (see the pricing paragraph above).
+* **After the fix, the residual is −\$0.32 over the whole day.** The largest single-step residual is \$0.70, against a per-step PnL standard deviation of \$214 (hedged) and \$2,208 (unhedged). What remains is genuine third-order (speed, $dS\,dt$, $d\sigma\,dt$ cross terms).
+""")
+
+code(r"""
+from pnl_attribution import factor_check
+states_raw = load_states(DAY, fixed_borrow=False)
+A_raw = attribute(states_raw, book, delta_hedged=True)
+print(f"raw parity borrow : residual {A_raw.residual.sum():8.2f} $ on a hedged PnL of {A_raw.actual.sum():8.2f} $, "
+      f"Borrow bucket {A_raw['Borrow'].sum():8.2f} $")
+display(pd.concat({"raw parity borrow": factor_check(states_raw, book), "fixed daily borrow": factor_check(states, book)}, axis=1).round(2))
+for name, A in att.items():
+    print(f"{name:13s} residual over the day = {A.residual.sum():8.3f} $  ({A.residual.sum() / A.actual.sum():+.3%} of PnL) | "
+          f"max |step residual| = {A.residual.abs().max():.3f} $ vs step PnL std {A.actual.std():,.1f} $")
+""")
+
+md(r"""
+## Q3 — Which Greeks explain the PnL variance?
+
+Each bucket's share of the variance of the per-step PnL is measured by its covariance with the total: $\text{share}_k = \text{cov}(\text{bucket}_k, \text{PnL}) / \text{var}(\text{PnL})$. The shares add up to 1, the residual included. A negative share means the bucket offsets the others.
+""")
+
+code(r"""
+shares = {}
+for name, A in att.items():
+    tot = A.actual
+    shares[name] = pd.Series({k: A[k].cov(tot) / tot.var() for k in BUCKETS + ["residual"]})
+shares = pd.DataFrame(shares)
+fig = go.Figure()
+for name, colr in zip(shares.columns, ["#1f4e99", "#d1495b"]):
+    fig.add_trace(go.Bar(x=shares.index, y=shares[name], name=name, marker_color=colr,
+                         hovertemplate="%{x}<br>%{y:.1%}<extra>" + name + "</extra>"))
+fig.update_layout(height=430, width=1000, template="plotly_white", barmode="group", yaxis_tickformat=".0%",
+                  title="Share of per-step PnL variance explained by each bucket")
+fig.show()
+shares.round(3)
+""")
+
+md(r"""
+**Answer.**
+* **Unhedged book: Delta, about 106% of the variance.** It is above 100% because the vega buckets slightly offset it. This is expected: the book is net long **+6,800 shares of delta** at the open, so the spot moves swamp everything else.
+* **Delta-hedged book: the vol surface, in three roughly equal parts.**
+  * **Vega skew ≈ 35%**: the book is short downside puts (210, 205, 195 strikes) and long upside calls, a classic risk-reversal exposure to the skew.
+  * **Vega level ≈ 30%**: net vega is −\$732 per vol point.
+  * **Smile roll ≈ 30%**: when the spot moves, each strike slides along the steep NVDA skew. It shows up as a vega term but is driven by spot, the "spot-vol" or skew-delta exposure.
+  * **Gamma (implied − realised) is only ≈ 2%**: over 5-minute steps, realised variance is small compared with the vol-surface moves.
+
+**Is it what we expected?** Delta for the naked book, yes. Once hedged, we expected vega level to dominate on its own. In fact **skew and smile roll matter as much as the level**, which is exactly why the vega had to be split into level/skew/kurtosis. The risk to control in Part 2 is therefore the **vol surface and the spot-vol joint move**. Its most violent form is a jump: a spot gap combined with a vol and skew shock.
+""")
+
+md(r"""
+# 3. Part 2 — Tail-risk jump overlay (extension C)
+
+## Choice and motivation
+
+We pick **extension (C), the compound-Poisson jump penalty**. Markets are very volatile right now, and the data show that this volatility comes **in jumps, not in smooth diffusion**:
+
+| September 2026 | NVDA | TSLA | NFLX | GME | VIX |
+|---|---|---|---|---|---|
+| intraday realised vol (5-min) | 18.6% | | | | |
+| close-to-close realised vol | 27.3% | 41.7% | 37.1% | 47.0% | 72.3% |
+| largest overnight gap | 4.1% | 5.6% | 5.6% | 4.9% | 8.0% |
+| 5-min return kurtosis incl. overnight | 108 | 110 | 197 | 51 | 39 |
+
+* For NVDA, the close-to-close variance is **more than twice** the intraday diffusive variance ($0.273^2$ vs $0.186^2$). Half of the variance arrives in overnight gaps, the earnings-type jumps a diffusive model cannot see.
+* The option surfaces carry event bumps: NVDA earnings in the 11-20 expiry (section 1), NFLX and TSLA earnings in October (section 4).
+
+A Gaussian quadratic penalty, calibrated on intraday moves, under-prices exactly the risk that hurts a short-gamma market maker. The jump overlay prices it continuously.
+
+## Model — portfolio of options
+
+We work with a book of $N$ options on the same underlying, so $q\in\mathbb R^N$ (lecture eqs. 6.16 + 9.2):
+$$\Pi'(t) + \gamma\,\Omega(t) + \gamma_J\,\Omega_J(t) - \Pi(t) L \Pi(t) = 0,\qquad \Pi(T)=0,$$
+$$v(t,q) = u(t) + \tfrac12 q^\top \Pi(t) q,\qquad d^* = -\Pi q \;\;(\$\text{ per contract}).$$
+
+**Calibration from data**, all in \$ per contract and per year:
+* **Diffusive covariance** $\Omega = G\Sigma_f G^\top$.
+  * $G$ holds each option's exposures to spot, ATM vol level and smile slope: $100\times[\Delta S,\ \text{vega},\ \text{vega}\cdot s]$.
+  * $\Sigma_f$ is the covariance of **intraday** 5-minute changes of these 3 factors over September, annualised. Overnight changes are excluded because they are the jumps.
+* **Jump covariance** $\Omega_J = \sum_m \eta_m\,\tfrac12(J_{m+}J_{m+}^\top + J_{m-}J_{m-}^\top)$.
+  * $J_{m\pm}$ is the **full-revaluation** PnL of every option for a spot jump of $\pm m$, with $m$ = 10% or 20%.
+  * Each jump comes with a vol shock $d\sigma = -0.5\times$jump, so spot −10% means vols +5 pts.
+  * Full revaluation captures the non-linearity (gamma, wings) that a delta approximation would miss.
+* **Intensities**: the jump variance rate is the gap variance, close-to-close minus intraday, $0.273^2 - 0.186^2 \approx 0.040$/yr. We put ¾ of it on ±10% jumps and ¼ on ±20% jumps, which gives $\eta_{10}\approx3.0$/yr and $\eta_{20}\approx0.25$/yr.
+* **Liquidity** $L=\text{diag}(l_i)$, $l_i = \lambda_i\delta Q_i/\psi_i$: contracts traded per year (OPRA `trade_volume` on 2026-10-01) divided by the half-spread in \$ per contract.
+* **Risk aversion**: $\gamma = 10^{-6}$, and $\gamma_J = 5\gamma$, since a dollar of tail variance should cost more than a dollar of ordinary variance. The horizon is $T = 5$ trading days.
+""")
+
+code(r"""
+from jump_riccati import factor_cov, calibrate_eta, exposures, jump_vectors, jump_cov, liquidity, solve_riccati, steady_state
+cov_f, _ = factor_cov()
+eta, info = calibrate_eta()
+print(f"intraday vol {info['vol_intraday']:.1%}, close-to-close vol {info['vol_close_close']:.1%}, "
+      f"jump variance rate {info['jump_var']:.4f}/yr -> eta: " + ", ".join(f"±{m:.0%}: {e:.2f}/yr" for m, e in eta.items()))
+print("factor vols (ann.): spot %.1f%%, ATM level %.1f vol pts, slope %.1f vol pts" % tuple(100 * np.sqrt(np.diag(cov_f))))
+
+G, greeks = exposures(states[T0], book)
+OM = G @ cov_f @ G.T
+J = jump_vectors(states[T0], book)
+OJ = jump_cov(J, eta)
+liq = liquidity(book, DAY)
+L = np.diag(liq.l.values)
+qv = book.qty.values.astype(float)
+GAMMA, GAMMA_J, T_H = 1e-6, 5e-6, 5 / 252
+
+stress = pd.DataFrame({f"spot {j:+.0%}": J[j] * qv for j in sorted(J)}, index=book.index)
+print(f"book: diffusive sd {np.sqrt(qv @ OM @ qv / 252):,.0f} $/day vs jump sd {np.sqrt(qv @ OJ @ qv / 252):,.0f} $/day")
+stress.sum().round(0).to_frame("book stress PnL ($)").T
+""")
+
+code(r"""
+A_diff = GAMMA * OM
+A_jump = GAMMA * OM + GAMMA_J * OJ
+tg, P_diff = solve_riccati(A_diff, L, T_H)
+_, P_jump = solve_riccati(A_jump, L, T_H)
+d_diff, d_jump = -P_diff[0] @ qv, -P_jump[0] @ qv
+lab = [f"{e.strftime('%m-%d')} {int(k)}{'C' if c else 'P'} ({q:+d})" for e, k, c, q in zip(book.expiration, book.K, book.is_call, book.qty)]
+
+fig = make_subplots(rows=1, cols=2, subplot_titles=["Optimal deflection d* = −Πq at t = 0 ($ per contract)",
+                                                    "Π_ii(t) for 3 options: diffusive (dashed) vs with jumps (solid)"],
+                    horizontal_spacing=0.1)
+fig.add_trace(go.Bar(x=lab, y=d_diff, name="diffusive only", marker_color="#8fb0d9"), 1, 1)
+fig.add_trace(go.Bar(x=lab, y=d_jump, name="with jump overlay", marker_color="#1f4e99"), 1, 1)
+fig.add_trace(go.Scatter(x=lab, y=liq.psi, mode="markers", name="half-spread ψ", marker=dict(symbol="line-ew-open", size=14, color="black")), 1, 1)
+days = (T_H - tg) * 252
+for i, colr in zip(np.argsort(-np.diag(P_jump[0]))[:3], ["#d1495b", "#00798c", "#edae49"]):
+    fig.add_trace(go.Scatter(x=days, y=P_diff[:, i, i], mode="lines", line=dict(color=colr, dash="dash"), showlegend=False), 1, 2)
+    fig.add_trace(go.Scatter(x=days, y=P_jump[:, i, i], mode="lines", line=dict(color=colr), name=lab[i]), 1, 2)
+fig.update_xaxes(title_text="trading days to horizon", autorange="reversed", row=1, col=2)
+fig.update_yaxes(type="log", row=1, col=2)
+fig.update_layout(height=480, width=1000, template="plotly_white", barmode="group")
+fig.show()
+pd.DataFrame({"option": lab, "qty": book.qty, "half-spread ψ": liq.psi.round(2), "volume/day": liq.volume_day,
+              "d* diffusive": d_diff.round(3), "d* with jumps": d_jump.round(3), "ratio": (d_jump / d_diff).round(1),
+              "soft limit ψ/Π_ii diffusive": (liq.psi / np.diag(P_diff[0])).round(0),
+              "soft limit ψ/Π_ii jumps": (liq.psi / np.diag(P_jump[0])).round(0)})
+""")
+
+md(r"""
+**Reading.**
+* **The book's tail.** It is net long delta (+6,800 shares), so it loses \$135k on a −10% gap and \$284k on a −20% gap, with a vol shock of +5 / +10 pts. Its jump risk, about \$24.5k/day of standard deviation, is larger than its diffusive risk, about \$18.7k/day.
+* **Deflection.** With the overlay, the optimal lean $d^*$ is **2.4 to 6 times larger** on every line. The sign is always the one that unwinds the position: lean the price down on long lines to attract sellers, and up on short lines.
+* **Soft limits.** The soft risk limits $\psi/\Pi_{ii}$, the position at which the lean reaches the half-spread, are **3 to 48 times tighter**. The biggest changes are on **cheap OTM wings** (10-07 215P, 10-09 245C, 10-16 255C). Their local Greeks are tiny, so the diffusive model lets you hold thousands of them, but a 10–20% gap moves them by multiples of their price. This is exactly the risk the overlay exists to price.
+
+## Validation (deliverable 3)
+
+1. **Collapse to the diffusive solution.** As $\eta_J\to0$ (or $\gamma_J\to0$), $\Pi_J\to\Pi_{diff}$, and the gap must be exactly 0 at $\eta_J=0$.
+   * **Rate of convergence.** In steady state $\Pi \approx L^{-1/2}(L^{1/2}AL^{1/2})^{1/2}L^{-1/2}$, a *square root* of $A$. Where $\gamma\Omega$ is non-zero, adding $\epsilon\,\gamma_J\Omega_J$ moves $\Pi$ by $O(\epsilon)$, a log-log slope of 1. But $\Omega = G\Sigma_fG^\top$ has **rank 3** for 15 options: in the other 12 directions the diffusive $\Pi$ is (almost) zero, and the jump term moves it by $O(\sqrt\epsilon)$, a slope of ½.
+   * **Expected:** slope ½ with our rank-3 $\Omega$, and slope 1 once $\Omega$ is made full-rank. To check the latter we add a small idiosyncratic noise, 1% of the mean variance, on the diagonal.
+2. **Near-horizon asymptotics.** $\Pi(t)\approx A\,(T-t)$ when $T-t\to0$, with $A = \gamma\Omega + \gamma_J\Omega_J$ (lecture 6.12).
+3. **Steady state.** For $T-t\to\infty$, $\Pi L \Pi = A$, i.e. $\Pi_{ss} = L^{-1/2}(L^{1/2}AL^{1/2})^{1/2}L^{-1/2}$ (matrix version of lecture 6.13), and $\Pi(0)$ over 5 days must be close to it.
+""")
+
+code(r"""
+scales = [1.0, 0.3, 0.1, 0.03, 0.01, 0.0]
+gaps_eta, gaps_g = [], []
+for s in scales:
+    _, P = solve_riccati(GAMMA * OM + GAMMA_J * jump_cov(J, {m: s * e for m, e in eta.items()}), L, T_H, n_steps=2000)
+    gaps_eta.append(np.linalg.norm(P[0] - P_diff[0]) / np.linalg.norm(P_diff[0]))
+    _, P = solve_riccati(GAMMA * OM + s * GAMMA_J * OJ, L, T_H, n_steps=2000)
+    gaps_g.append(np.linalg.norm(P[0] - P_diff[0]) / np.linalg.norm(P_diff[0]))
+print(pd.DataFrame({"scale": scales, "‖Π_J − Π_diff‖/‖Π_diff‖ (η_J scaled)": gaps_eta, "(γ_J scaled)": gaps_g}).to_string(index=False))
+sl = np.polyfit(np.log(scales[3:5]), np.log(gaps_eta[3:5]), 1)[0]
+print(f"log-log slope for small η_J, rank-3 Ω: {sl:.3f}  (expected ½)")
+OM_full = OM + 0.01 * np.mean(np.diag(OM)) * np.eye(len(OM))    # full-rank check
+_, P0 = solve_riccati(GAMMA * OM_full, L, T_H, n_steps=2000)
+g_full = []
+SC_FULL = [1e-4, 3e-5, 1e-5, 3e-6]                               # small enough to be in the linear regime
+for s in SC_FULL:
+    _, P = solve_riccati(GAMMA * OM_full + s * GAMMA_J * OJ, L, T_H, n_steps=2000)
+    g_full.append(np.linalg.norm(P[0] - P0[0]) / np.linalg.norm(P0[0]))
+sl_full = np.polyfit(np.log(SC_FULL), np.log(g_full), 1)[0]
+print(f"log-log slope for small η_J, full-rank Ω: {sl_full:.3f}  (expected 1)")
+
+i_near = -2                                                     # one step before the horizon
+dt_near = tg[-1] - tg[i_near]
+err_near = np.linalg.norm(P_jump[i_near] - A_jump * dt_near) / np.linalg.norm(A_jump * dt_near)
+P_ss = steady_state(A_jump, L)
+err_ss = np.linalg.norm(P_jump[0] - P_ss) / np.linalg.norm(P_ss)
+print(f"near horizon: ‖Π(T−dt) − A dt‖/‖A dt‖ = {err_near:.2e}")
+print(f"steady state: ‖Π(0) − Π_ss‖/‖Π_ss‖ = {err_ss:.2%}  (and ‖Π_ss L Π_ss − A‖/‖A‖ = "
+      f"{np.linalg.norm(P_ss @ L @ P_ss - A_jump) / np.linalg.norm(A_jump):.1e})")
+""")
+
+md(r"""
+## What the overlay buys, and what it costs (deliverable 4)
+
+**Buys**
+* **Tail risk priced continuously.** The deflection leans against tail-heavy inventory at every position size, instead of a hard stress limit that only bites at the boundary.
+* **Portfolio aware.** $\Omega_J$ is built from full revaluation of the actual book, so offsetting tail exposures across strikes (e.g. long and short puts) are netted, and concentrated wing risk is penalised. A Greek-only penalty cannot do that for ±10–20% moves.
+* **No new machinery.** It is the same Riccati with $\gamma\Omega \to \gamma\Omega + \gamma_J\Omega_J$. It solves in a fraction of a second for 15 options, and the value function still prices any new trade: accept $\delta q$ if $E + v(q+\delta q) \ge v(q)$.
+
+**Costs**
+* **More parameters, the hard-to-calibrate kind.** Jump sizes, the vol shock per jump, intensities and $\gamma_J$. One month of data gives the gap variance, but not its split between ±10% and ±20%, which we set to ¾ / ¼ by assumption.
+* **State dependence.** $\Omega_J$ depends on the book and the spot level through full revaluation, so it must be recomputed as positions and spot move. We freeze Greeks over the 5-day horizon.
+* **Scenario blind spots.** The penalty only protects against the scenarios we put in. A book can still be built to look fine at ±10/±20% and lose at ±15% (lecture 4, section 9). Hard position limits remain necessary as a catch-all.
+* **Liquidity estimates are fragile.** One day of volumes, with zero-volume options floored at 1 contract per day, makes $L$ noisy. Illiquid lines get very large $\Pi_{ii}$.
+""")
+
+
+md(r"""
+# 4. Cross-sectional vol surfaces and PCA (8 underlyings)
 
 The goal is to fit the vol surface of all 8 underlyings with the NVDA method above, reduce their joint dynamics to **3 PCA factors**, and look at the **residuals**, which are the candidates for relative-value trades.
 
-## 2.1 Panel of fitted surfaces
+## 4.1 Panel of fitted surfaces
 
 * **Underlyings**: NVDA, TSLA, NFLX, GME, SPY, QQQ, SPX, VIX.
-* **Dates**: 2026-10-01 and 2026-10-02, one snapshot every 5 minutes from 09:45 to 15:55 (≈150 per name). Only two days of OPRA data are in the folder; more days would give more stable factors.
+* **Dates**: 23 trading days, 2026-09-01 to 2026-10-02, one snapshot every 5 minutes from 09:45 to 15:55 (1,725 surfaces per name, 13,800 in total). New days dropped into a `YYYYMM/` folder are fitted incrementally.
 * **Clean-up per name**:
   * SPX: SPXW only. The AM-settled monthly SPX root settles at a different time.
   * GME: the adjusted `GME1` root is dropped, since its deliverable is non-standard.
@@ -470,7 +781,7 @@ qual.loc[TICKERS]
 """)
 
 md(r"""
-## 2.2 PCA: 3 common factors
+## 4.2 PCA: 3 common factors
 
 **What goes into the PCA.**
 $$X_{i,t}(g) = \log\sigma_{i,t}(g) - \overline{\log\sigma_{i}}(g),$$
@@ -482,7 +793,7 @@ for name $i$, time $t$ and grid point $g$.
 * **Smoothness penalty on the loadings** (Silverman's penalised PCA). Each factor $v$ maximises
 $$\frac{v^\top S v}{v^\top v + \alpha\, v^\top P v},\qquad P = D_s^\top D_s + D_\tau^\top D_\tau ,$$
   where $D_s$ and $D_\tau$ are second differences of the loading surface along moneyness and along maturity (one grid step each). This is the generalised eigenproblem $S v = \lambda (I + \alpha P) v$. With $\alpha = 0$ it is the plain PCA. Since the loadings are no longer orthogonal, scores are obtained by least squares, $F = Z L (L^\top L)^{-1}$.
-  **Choice of $\alpha$:** we take the largest value that keeps the variance explained by the 3 factors within 1% of the plain PCA, which gives $\alpha = 0.1$. The scan table below shows the trade-off. From $\alpha \ge 1$, PC2 is flattened out of existence (12.5% → 3%). PC2 is a kink in $\tau$, so the smoothness penalty is exactly what destroys it, a sign that it is at least partly mechanical (weekend / grid sliding).
+  **Choice of $\alpha$:** we take the largest value that keeps the variance explained by the 3 factors within 1% of the plain PCA, which gives $\alpha = 0.1$ (91.1% vs 91.3%). The scan table below shows the trade-off: from $\alpha = 1$ the factors start losing variance (89.1%), and at $\alpha = 10$ they are almost planar.
 * **Missing grid points** (VIX downside, GME deep puts) are handled by EM-PCA. Each gap starts at 0 (the name's mean) and is then replaced, over and over, by its rank-3 reconstruction until convergence. The factors are extracted from the completed matrix. Residuals are only reported at observed points.
 
 Each factor is a surface shape on the $(s,\tau_c)$ grid, its loading vector. Each (name, time) has a score on each factor. The **residual** is
@@ -566,11 +877,11 @@ md(r"""
 
 | Factor | Variance | Shape | Interpretation |
 |---|---|---|---|
-| **PC1** | 80.3% | positive everywhere, ≈0.25 at 10 days falling to ≈0.05 at 45 days, flat across $s$ | **Level**. All vols up or down together, and short maturities move about 5× more than 45-day ones. This is the usual "front moves most" pattern. |
-| **PC2** | 12.5% | ≈−0.21 at 10 days, ≈+0.2 at 15 days, +0.12 to 0.28 at 21 days, ≈0 at 30–45 days; flat in $s$ | **Front-end term structure**: the 10-day point against the 15–21-day points. Part of it is mechanical. Over the two days the constant-maturity points slide across the weekly expiries and the weekend (cf. the weekend effect in section 1). |
-| **PC3** | 3.2% | ≈−0.2 for puts ($s<0$), ≈+0.2 for calls ($s>0$), at every maturity | **Skew**: put vols against call vols. A positive score flattens the put skew. |
+| **PC1** | 71.7% | positive everywhere, ≈0.24 at 10 days falling to ≈0.08 at 45 days, nearly flat across $s$ | **Level**. All vols up or down together, and short maturities move about 3× more than 45-day ones. This is the usual "front moves most" pattern. |
+| **PC2** | 11.7% | ≈−0.25 at 10 days, ≈0 at 15 days, ≈+0.2 at 21–30 days, ≈+0.05 at 45 days | **Term-structure slope**: the front against the 3–4-week point. A positive score steepens the curve; a negative score inverts the front. On two days only, this factor looked like a mechanical kink (10 days vs 15–21 days). On the month it is a smooth slope. |
+| **PC3** | 7.8% | ≈−0.1 to −0.2 for puts ($s<0$), ≈+0.15 to +0.33 for calls ($s>0$), strongest at 10 days | **Skew**: put vols against call vols. A positive score flattens the put skew. |
 
-With 3 smoothed factors the cross-section is described at **96.0%** (96.5% without smoothing), which matches the level / term / skew decomposition from the lectures. The smoothing mostly removes small grid-point wiggles in the factors, without changing their meaning.
+With 3 smoothed factors the cross-section is described at **91.1%** (91.3% without smoothing), which matches the level / term / skew decomposition from the lectures. The smoothing mostly removes small grid-point wiggles in the factors, without changing their meaning.
 """)
 
 code(r"""
@@ -588,7 +899,7 @@ fig.show()
 """)
 
 md(r"""
-## 2.3 Residual surfaces
+## 4.3 Residual surfaces
 
 For a market maker, the residual is the candidate signal. If a name's surface sits above what the common factors imply, its options are rich relative to the cross-section, and the trade is to sell them and hedge the factor exposure with the other names.
 
@@ -642,9 +953,9 @@ res_stats
 
 md(r"""
 **What the residuals do.**
-* **Size.** For the index names (SPX, SPY, QQQ) the 3 factors explain about 99% of the surface moves, leaving 0.07 vol points of residual std, which is inside a typical bid/ask. For the single stocks the residual std is 0.2–0.5 vol points (R² 88–98%). VIX is noisiest at about 1 vol point. Single-name and VIX residuals are therefore large enough to matter against the spread, while index residuals are mostly noise.
-* **Mean reversion.** The AR(1) half-life of the residuals is short: 7–40 minutes (median per name), and 67–100% of grid points revert within an hour. Short-lived, mean-reverting residuals are exactly what a relative-value strategy needs: sell the options of a name whose residual is high, hedge the 3 factor exposures with the other names, and wait for the residual to decay.
-* **Caveat.** Two days of 5-minute data is a small sample. The half-lives mix intraday noise with the overnight gap, and the factors themselves may not be stable. More days of OPRA data would be needed before trusting the numbers.
+* **Size.** For the index names (SPX, SPY, QQQ) the residual std is 0.18–0.27 vol points (R² ≈ 95–97%), around a typical index bid/ask. For the single stocks it is 0.4–1.7 vol points: NVDA and GME are well explained (R² 94–97%), but TSLA and NFLX much less (R² ≈ 76%), because their October earnings bumps move independently of the common factors. VIX is the noisiest at about 1.7 vol points.
+* **Mean reversion — slower than it first looked.** Over the month, the median AR(1) half-life is **44 minutes for VIX and 1 hour for GME, but 2–4 hours for NVDA, SPY and QQQ, and 8–15 hours for SPX, TSLA and NFLX**. On only two days we had measured 7–40 minutes: that was mostly fit noise reverting from one snapshot to the next. Residuals are tradable, but on an hours-to-days horizon, not minutes, and the event-driven ones (TSLA and NFLX earnings) barely revert at all within the sample.
+* **Caveat.** These figures are **in-sample**: the factors, the per-name means and the residual stds are estimated on the same month on which the residuals are measured. Removing an in-sample mean mechanically creates some mean reversion. The walk-forward version (`hw4/rv_signal.py`, factors re-estimated each day on the previous 10 days only) is the next step before any trading decision.
 """)
 
 code(r"""

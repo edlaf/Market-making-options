@@ -194,6 +194,11 @@ if __name__ == "__main__":
     elif not force:                                                   # only new ticker-days
         jobs = [j for j in jobs if not os.path.exists(cache_path("grid", j[0], j[1]))]
     print(f"{len(jobs)} ticker-days to process", flush=True)
+    # one BLAS/solver thread per worker: workers are spawned fresh and inherit this env,
+    # otherwise 10 processes x ~30 threads thrash the CPU
+    for v in ["OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS",
+              "NUMEXPR_NUM_THREADS", "RAYON_NUM_THREADS"]:
+        os.environ[v] = "1"
     jobs.sort(key=lambda j: -os.path.getsize(j[2]))                  # big files first
     with ProcessPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
         for msg in ex.map(reproject_day if reproj else run_day, jobs):

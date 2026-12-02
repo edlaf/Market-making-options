@@ -1,0 +1,181 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\usetheme{default}
+\usecolortheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\definecolor{navy}{HTML}{1F4E99}
+\setbeamercolor{frametitle}{fg=navy}
+\setbeamercolor{title}{fg=navy}
+\setbeamercolor{itemize item}{fg=navy}
+\usepackage{amsmath,amssymb,booktabs,graphicx}
+\graphicspath{{figs/}}
+
+\title{Risk Management in Practice}
+\subtitle{PnL attribution that reconciles \& a tail-risk jump overlay\\[2pt] \small MTH 9871 --- Exercise Lecture 4}
+\author{Laferte \and Smalhout}
+\date{December 2026}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% ------------------------------------------------------------------------------------------
+\begin{frame}{1. An arbitrage-free NVDA surface to mark the book}
+  \begin{columns}[T]
+    \column{0.36\textwidth}
+    \small
+    \begin{itemize}
+      \item OPRA 1-min snapshots, NVDA, 12 expiries (1--50 days).
+      \item Cubic B-spline in $s=k/(\sigma_{ATM}\sqrt\tau)$, convex QP: positivity, wing slopes, Roger Lee bound, roughness penalty; weights $=1/$bid-ask.
+      \item \textbf{Calendar arbitrage}: fit shortest expiry first, then penalise
+      $\lambda_j\big[(w_{j-1}-w_j)_+\big]^2$ with $\lambda_j=\lambda_0\sqrt{\tau_j/\tau_1}$.
+      \item Result: 96.7\% of quotes inside bid/ask, max calendar violation $4\cdot10^{-8}$, Durrleman $g\ge0$, calls monotone \& convex.
+    \end{itemize}
+    \column{0.62\textwidth}
+    \includegraphics[width=\linewidth]{surface.png}
+    \scriptsize Implied vol can \emph{fall} with maturity (Monday expiries contain a weekend); what must rise is $\sigma\sqrt\tau$.
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------------------
+\begin{frame}{2. Part 1 --- the book and the attribution}
+  \small
+  \begin{columns}[T]
+    \column{0.48\textwidth}
+    \textbf{Book}: 15 NVDA options (random seed), calls/puts, 6--50 days, $\pm5$--50 contracts; traded at 09:45 at bid/ask, marked every 5 min on the fitted surface.\\[4pt]
+    \textbf{Fees once}: $E=(tv-p)\,\delta q-\text{fee}\,|\delta q|$ $\Rightarrow$ reported PnL is \emph{net}; fees live only in the Edge bucket ($-\$2{,}423$).\\[4pt]
+    \textbf{Pricing}: BS with carry, $F=Se^{(r-q-b)\tau}$.
+    \column{0.5\textwidth}
+    \textbf{Full carry identity}
+    \[
+      \Theta+(r-q-b)S\Delta+\tfrac12\sigma^2S^2\Gamma=rV
+    \]
+    \[
+      \tfrac12\Gamma dS^2+\Theta dt=\underbrace{\tfrac12\Gamma(dS^2-\sigma^2S^2dt)}_{\text{implied--realised}}+\underbrace{(rV-(r-q-b)S\Delta)dt}_{\text{forward/financing}}
+    \]
+    \textbf{Vega} split exactly: smile roll $+$ level $+$ skew $+$ kurtosis $+$ shape (projection on $1,s,s^2$); plus Vanna, Volga, Rho, Borrow, Dividend.
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------------------
+\begin{frame}{3. Q2 --- the reconciliation residual, and the leak we found}
+  \small
+  \begin{columns}[T]
+    \column{0.52\textwidth}
+    \textbf{First pass}: residual $-\$212$ on a hedged PnL of $\$953$ (22\%) --- plus a $+\$1{,}179$ ``Borrow PnL''.\\[6pt]
+    \textbf{Diagnosis}: revalue one input at a time and compare with its Taylor bucket.
+    \begin{center}
+    \begin{tabular}{lrr}
+      \toprule
+      & full reval & Taylor \\
+      \midrule
+      spot & 2853.73 & 2853.38 \\
+      time & $-344.07$ & $-344.09$ \\
+      vol & $-379.40$ & $-379.38$ \\
+      \textbf{borrow} & \textbf{1318.59} & \textbf{1178.72} \\
+      \bottomrule
+    \end{tabular}
+    \end{center}
+    \column{0.46\textwidth}
+    \textbf{Cause}: the snapshot parity forward of American options is noisy $\Rightarrow$ implied borrow jumps $-2\%\to+6\%$ in 5\,min. Not a risk the book carries.\\[6pt]
+    \textbf{Fix}: one borrow per expiry per day (daily median).\\[6pt]
+    \textbf{After}: residual \alert{$-\$0.32$ over the day}; worst 5-min step $\$0.70$ vs.\ step PnL st.dev.\ $\$214$. What is left is 3rd order.
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------------------
+\begin{frame}{4. Q3 --- what drives the PnL variance?}
+  \centering
+  \includegraphics[width=0.93\linewidth]{attribution.png}\\[2pt]
+  \small
+  \begin{itemize}
+    \item \textbf{Unhedged}: Delta $\approx106\%$ (net $+6{,}800$ shares) --- as expected.
+    \item \textbf{Delta-hedged}: the vol surface --- skew 35\%, level 30\%, smile roll 30\%; Gamma only 2\%. Skew and spot--vol matter as much as the level: the risk to control is a \emph{joint spot/vol move}.
+  \end{itemize}
+\end{frame}
+
+% ------------------------------------------------------------------------------------------
+\begin{frame}{5. Part 2 --- why a jump overlay (extension C)}
+  \small
+  \begin{columns}[T]
+    \column{0.47\textwidth}
+    \textbf{The market is very volatile --- in gaps, not in diffusion.}\\[3pt]
+    \begin{tabular}{lcc}
+      \toprule
+      Sep 2026 & NVDA & TSLA / NFLX / VIX\\
+      \midrule
+      intraday vol & 18.6\% & \\
+      close-to-close vol & 27.3\% & 42\% / 37\% / 72\%\\
+      max overnight gap & 4.1\% & 5.6\% / 5.6\% / 8.0\%\\
+      kurtosis (5-min) & 108 & 110 / 197 / 39\\
+      \bottomrule
+    \end{tabular}\\[6pt]
+    Half of NVDA's variance arrives overnight; event bumps in the surfaces (earnings).
+    \column{0.51\textwidth}
+    \textbf{Matrix Riccati for the whole book} ($q\in\mathbb R^{15}$):
+    \[
+      \Pi'+\gamma\Omega+\gamma_J\Omega_J-\Pi L\Pi=0,\quad \Pi(T)=0,\quad d^*=-\Pi q
+    \]
+    \begin{itemize}
+      \item $\Omega=G\Sigma_fG^\top$: exposures to spot / ATM level / slope, intraday covariance.
+      \item $\Omega_J=\sum_m\eta_m\,\tfrac12(J_{m+}J_{m+}^\top+J_{m-}J_{m-}^\top)$, $J$ by \textbf{full revaluation} at $\pm10\%,\pm20\%$ with $d\sigma=-0.5\times$jump.
+      \item $\eta$ from data: $0.273^2-0.186^2=0.040$/yr $\Rightarrow\eta_{10}=3.0,\ \eta_{20}=0.25$/yr.
+      \item $L$: OPRA volume / half-spread; $\gamma_J=5\gamma$.
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------------------
+\begin{frame}{6. Jump overlay --- results}
+  \centering
+  \includegraphics[width=0.9\linewidth]{jumps.png}\\
+  \small
+  \begin{itemize}
+    \item Book: $-\$135$k at $-10\%$, $-\$284$k at $-20\%$; jump risk $\$24.5$k/day $>$ diffusive $\$18.7$k/day.
+    \item Deflection $2.4$--$6\times$ larger; soft limits $\psi/\Pi_{ii}$ $3$--$48\times$ tighter, most on cheap OTM wings (tiny Greeks, huge gap PnL).
+  \end{itemize}
+\end{frame}
+
+% ------------------------------------------------------------------------------------------
+\begin{frame}{7. Validation --- does it reduce to the known solution?}
+  \begin{columns}[T]
+    \column{0.5\textwidth}
+    \includegraphics[width=\linewidth]{validation.png}
+    \column{0.48\textwidth}
+    \small
+    \begin{itemize}
+      \item $\eta_J\to0$ or $\gamma_J\to0$: $\|\Pi_J-\Pi_{diff}\|\to0$, exactly $5\cdot10^{-15}$ at 0.
+      \item Rate: $\Pi\sim\sqrt A$; $\Omega$ has rank 3 for 15 options $\Rightarrow$ slope $\tfrac12$ (0.50); with a full-rank $\Omega$, slope 1 (0.98).
+      \item Near horizon: $\Pi\approx A\,(T-t)$, error $2\cdot10^{-3}$.
+      \item Steady state: $\Pi_{ss}=L^{-\frac12}(L^{\frac12}AL^{\frac12})^{\frac12}L^{-\frac12}$; $\Pi(0)$ within 0.6\%, $\|\Pi_{ss}L\Pi_{ss}-A\|/\|A\|=2\cdot10^{-15}$.
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------------------
+\begin{frame}{8. What it buys, what it costs --- and next}
+  \small
+  \begin{columns}[T]
+    \column{0.48\textwidth}
+    \textbf{Buys}
+    \begin{itemize}
+      \item Tail risk priced \emph{continuously} into the lean, not only at a hard limit.
+      \item Portfolio-aware: full revaluation nets offsetting wings, penalises concentrated ones.
+      \item Same Riccati, solves in $<1$\,s; value function prices any trade: accept $\delta q$ iff $E+v(q+\delta q)\ge v(q)$.
+    \end{itemize}
+    \column{0.48\textwidth}
+    \textbf{Costs}
+    \begin{itemize}
+      \item Jump sizes, vol shock, $\eta$ split, $\gamma_J$: hard to calibrate (1 month of data).
+      \item $\Omega_J$ depends on book and spot: recompute as they move.
+      \item Scenario blind spots ($\pm15\%$!) $\Rightarrow$ keep hard position limits.
+      \item One-day liquidity estimates are noisy.
+    \end{itemize}
+  \end{columns}
+  \vspace{6pt}
+  \textbf{Next}: choose the real weights with the value function; cross-sectional PCA of 8 surfaces over a month (3 factors, 91\%) for relative-value trades on residual $z$-scores, walk-forward.
+\end{frame}
+
+\end{document}
