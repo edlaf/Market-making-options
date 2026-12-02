@@ -1194,10 +1194,10 @@ HERE_NB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 #   _noPCA : sections 1-3 (surface, Part 1, Part 2)
 nb = nbf.v4.new_notebook(cells=cells)
 nb.metadata["kernelspec"] = KERNEL
-nbf.write(nb, os.path.join(HERE_NB, "MTH9871_HW4_Laferte_Smalhout_PCA.ipynb"))
+nbf.write(nb, os.path.join(HERE_NB, "MTH9871_HW4_Laferte_Smalhout_Pakala_PCA.ipynb"))
 
 cut = next(i for i, c in enumerate(cells) if c.cell_type == "markdown" and c.source.startswith("# 4. Cross-sectional"))
 nb_short = nbf.v4.new_notebook(cells=cells[:cut])
 nb_short.metadata["kernelspec"] = KERNEL
-nbf.write(nb_short, os.path.join(HERE_NB, "MTH9871_HW4_Laferte_Smalhout_noPCA.ipynb"))
+nbf.write(nb_short, os.path.join(HERE_NB, "MTH9871_HW4_Laferte_Smalhout_Pakala_noPCA.ipynb"))
 print("written")
