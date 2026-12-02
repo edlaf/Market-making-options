@@ -85,12 +85,21 @@ def load_states(date: str, ticker: str = "NVDA", fixed_borrow: bool = True) -> d
     return states
 
 
+def model_forward(state: dict, expiration) -> float:
+    """Pricing forward F = S exp((r - q - b) tau) with the fixed daily borrow of that expiry.
+    The SAME forward is used to locate a strike on the surface (k = log K/F) and to price it,
+    so the mark is self-consistent (the noisy snapshot parity forward is not used for either)."""
+    f, _ = state[expiration]
+    return state["S"] * np.exp((R - Q - state["b"][expiration]) * f.tau)
+
+
 def inputs(state: dict, book: pd.DataFrame) -> dict:
     """Market inputs of every option in `state`: S, sigma(K), tau, b, plus sns coordinate."""
     S = state["S"]
     out = {k: [] for k in ("sig", "tau", "b", "s", "F")}
     for r in book.itertuples():
-        f, F = state[r.expiration]
+        f, _ = state[r.expiration]
+        F = model_forward(state, r.expiration)
         k = np.log(r.K / F)
         out["sig"].append(f.vol_k([k])[0]); out["tau"].append(f.tau); out["F"].append(F)
         out["b"].append(state["b"][r.expiration]); out["s"].append(f.s_of_k([k])[0])
@@ -102,7 +111,8 @@ def vol_split(s0: dict, s1: dict, book: pd.DataFrame) -> dict:
     comp = {k: np.zeros(len(book)) for k in ("roll", "level", "skew", "kurt", "shape")}
     B = np.vstack([np.ones_like(S_PROJ), S_PROJ, S_PROJ ** 2]).T
     for i, r in enumerate(book.itertuples()):
-        f0, F0 = s0[r.expiration]; f1, F1 = s1[r.expiration]
+        f0, f1 = s0[r.expiration][0], s1[r.expiration][0]
+        F0, F1 = model_forward(s0, r.expiration), model_forward(s1, r.expiration)
         sA = f0.s_of_k([np.log(r.K / F0)])[0]                       # old sns point
         sB = f1.s_of_k([np.log(r.K / F1)])[0]                       # new sns point
         comp["roll"][i] = f0.vol([sB])[0] - f0.vol([sA])[0]         # move along the old smile

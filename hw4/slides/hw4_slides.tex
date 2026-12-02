@@ -47,8 +47,8 @@
   \begin{columns}[T]
     \column{0.40\textwidth}
     \textbf{Book.} 15 NVDA options (placeholder weights, fixed seed), calls \& puts, 6--50 days, $\pm5$--$50$ contracts. Traded at 09:45 at bid/ask, marked every 5\,min on the fitted surface.\\[5pt]
-    \textbf{Pricing.} BS with carry, $F=Se^{(r-q-b)\tau}$; one borrow $b$ per expiry per day.\\[5pt]
-    \textbf{Fees once.} $E=(tv-p)\,\delta q-\text{fee}\,|\delta q|$ $\Rightarrow$ reported PnL is \emph{net}; fees live only in the Edge bucket ($-\$2{,}423$).
+    \textbf{Pricing.} BS with carry, $F=Se^{(r-q-b)\tau}$, one borrow $b$ per expiry per day; the same $F$ locates the strike on the surface and prices it.\\[5pt]
+    \textbf{Fees once.} $E=(tv-p)\,\delta q-\text{fee}\,|\delta q|$ $\Rightarrow$ reported PnL is \emph{net}; fees live only in the Edge bucket ($-\$2{,}420$).
     \column{0.58\textwidth}
     \renewcommand{\arraystretch}{1.15}
     \begin{tabular}{@{}ll@{}}
@@ -74,7 +74,7 @@
   \vspace{-12pt}
   \footnotesize
   \begin{itemize}
-    \item Both start at the entry edge ($-\$2{,}423$). Unhedged swings by up to $\$15$k with the spot (net $+6{,}800$ shares of delta); delta-hedged stays within a few hundred dollars.
+    \item Both start at the entry edge ($-\$2{,}420$). Unhedged swings by up to $\$15$k with the spot (net $+6{,}800$ shares of delta); delta-hedged stays within a few hundred dollars.
   \end{itemize}
   \takeaway{once delta is hedged, what is left is vol-surface risk --- the next slide shows which part.}
 \end{frame}
@@ -86,7 +86,7 @@
   \footnotesize
   \begin{itemize}
     \item \textbf{Unhedged}: Delta $\approx106\%$ of PnL variance --- every hour is a spot bet.
-    \item \textbf{Delta-hedged}: skew 35\%, level 30\%, smile roll 30\%; Gamma only 2\%, Theta negligible intraday.
+    \item \textbf{Delta-hedged}: skew 34\%, level 30\%, smile roll 31\%; Gamma only 2\%, Theta negligible intraday.
   \end{itemize}
   \takeaway{skew and spot--vol matter as much as the vol level: the risk to control is a \emph{joint spot/vol move} --- at its worst, a gap.}
 \end{frame}
@@ -114,7 +114,7 @@
     \raggedright
     Parity forward of American options is noisy $\Rightarrow$ implied borrow jumps $-2\%\to+6\%$ in 5\,min: a fake risk factor. \textbf{Fix}: one borrow per expiry per day.
   \end{columns}
-  \takeaway{residual $-\$212$ (22\% of hedged PnL) $\;\to\;$ \alert{$-\$0.32$ over the day}; worst 5-min step $\$0.70$ vs step PnL st.dev.\ $\$214$. What remains is 3rd order.}
+  \takeaway{residual $-\$212$ (22\% of hedged PnL) $\;\to\;$ \alert{$-\$0.36$ over the day}; worst 5-min step $\$0.70$ vs step PnL st.dev.\ $\$219$. What remains is 3rd order.}
 \end{frame}
 
 % ==========================================================================================
@@ -166,8 +166,8 @@
     \footnotesize
     \textbf{Buys}
     \begin{itemize}
-      \item Tail risk priced continuously; soft limits $3$--$48\times$ tighter on cheap OTM wings.
-      \item Portfolio-aware; same Riccati, $<1$\,s; value function prices any trade: $E+v(q+\delta q)\ge v(q)$.
+      \item Tail risk priced continuously; soft limits $2.7$--$48\times$ tighter on cheap OTM wings.
+      \item Portfolio-aware; same Riccati, $<1$\,s; value function $v=u+\tfrac12q^\top\Pi q$ is a \emph{cost} $\Rightarrow$ accept $\delta q$ iff $E\ge v(q+\delta q)-v(q)$.
     \end{itemize}
     \textbf{Costs}
     \begin{itemize}

@@ -442,6 +442,7 @@ $$F = S\,e^{(r-q-b)\tau},\qquad V = e^{-r\tau}\,\text{Black76}(F,K,\sigma_{surf}
 * $r = 4\%$ flat;
 * $q = 0$: NVDA pays \$0.01 a quarter, a 0.02% yield;
 * $b$ is one borrow rate per expiry, the **median over the day** of the parity-implied $b = r - q - \ln(F/S)/\tau$.
+* The **same forward** $F = Se^{(r-q-b)\tau}$ is used to locate each strike on the surface ($k=\log K/F$) and to price it, so every mark is self-consistent. Looking the vol up with the noisy snapshot parity forward while pricing with $F$ would mix two forwards; the difference is small (book value ±\$16, at most \$42) but it is a genuine inconsistency, so we remove it.
 
 Snapshot by snapshot, the parity forward of American options is noisy. On the 10-12 expiry, $F-S$ jumps between −\$0.18 and +\$0.44, so the implied $b$ would swing between −2% and +6% in 5 minutes. Borrow does not move like that intraday. Treating that noise as a risk factor was the leak in our first attribution (see Q2).
 
@@ -469,7 +470,7 @@ print(f"Edge at inception: gross {((book_e.theo - book_e.trade_px) * book_e.qty 
 """)
 
 md(r"""
-Crossing the spread on all 15 lines costs \$2,118 against theo, plus \$305 of fees, for an edge of **−\$2,423 net**, as expected for an aggressor. A market maker earns this edge instead of paying it. It is reported once, in the Edge bucket.
+Crossing the spread on all 15 lines costs \$2,115 against theo, plus \$305 of fees, for an edge of **−\$2,420 net**, as expected for an aggressor. A market maker earns this edge instead of paying it. It is reported once, in the Edge bucket.
 
 ## Q1 — Greek attribution
 
@@ -596,7 +597,7 @@ The residual is the full-revaluation PnL minus the sum of all buckets.
 * **First version, with the raw snapshot-by-snapshot parity borrow: −\$212 over the day, 22% of the delta-hedged PnL**, plus a Borrow bucket of +\$1,179 for a book whose borrow does not really move. That is not small.
 * **Finding the leak.** We revalued one input at a time (spot only, time only, vol only, borrow only) and compared each with its Taylor bucket (table below). Spot, time and vol match to within \$0.40. **Borrow does not: full revaluation +\$1,319 vs Taylor +\$1,179.** The noisy parity borrow jumps by several % in 5 minutes, so its second-order and cross terms are large, and it is not a risk the book carries.
 * **Fix**: hold borrow at its daily median per expiry (see the pricing paragraph above).
-* **After the fix, the residual is −\$0.32 over the whole day.** The largest single-step residual is \$0.70, against a per-step PnL standard deviation of \$214 (hedged) and \$2,208 (unhedged). What remains is genuine third-order (speed, $dS\,dt$, $d\sigma\,dt$ cross terms).
+* **After the fix, the residual is −\$0.36 over the whole day.** The largest single-step residual is \$0.70, against a per-step PnL standard deviation of \$219 (hedged) and \$2,204 (unhedged). What remains is genuine third-order (speed, $dS\,dt$, $d\sigma\,dt$ cross terms).
 """)
 
 code(r"""
@@ -637,9 +638,9 @@ md(r"""
 **Answer.**
 * **Unhedged book: Delta, about 106% of the variance.** It is above 100% because the vega buckets slightly offset it. This is expected: the book is net long **+6,800 shares of delta** at the open, so the spot moves swamp everything else.
 * **Delta-hedged book: the vol surface, in three roughly equal parts.**
-  * **Vega skew ≈ 35%**: the book is short downside puts (210, 205, 195 strikes) and long upside calls, a classic risk-reversal exposure to the skew.
+  * **Vega skew ≈ 34%**: the book is short downside puts (210, 205, 195 strikes) and long upside calls, a classic risk-reversal exposure to the skew.
   * **Vega level ≈ 30%**: net vega is −\$732 per vol point.
-  * **Smile roll ≈ 30%**: when the spot moves, each strike slides along the steep NVDA skew. It shows up as a vega term but is driven by spot, the "spot-vol" or skew-delta exposure.
+  * **Smile roll ≈ 31%**: when the spot moves, each strike slides along the steep NVDA skew. It shows up as a vega term but is driven by spot, the "spot-vol" or skew-delta exposure.
   * **Gamma (implied − realised) is only ≈ 2%**: over 5-minute steps, realised variance is small compared with the vol-surface moves.
 
 **Is it what we expected?** Delta for the naked book, yes. Once hedged, we expected vega level to dominate on its own. In fact **skew and smile roll matter as much as the level**, which is exactly why the vega had to be split into level/skew/kurtosis. The risk to control in Part 2 is therefore the **vol surface and the spot-vol joint move**. Its most violent form is a jump: a spot gap combined with a vol and skew shock.
@@ -668,7 +669,7 @@ A Gaussian quadratic penalty, calibrated on intraday moves, under-prices exactly
 
 We work with a book of $N$ options on the same underlying, so $q\in\mathbb R^N$ (lecture eqs. 6.16 + 9.2):
 $$\Pi'(t) + \gamma\,\Omega(t) + \gamma_J\,\Omega_J(t) - \Pi(t) L \Pi(t) = 0,\qquad \Pi(T)=0,$$
-$$v(t,q) = u(t) + \tfrac12 q^\top \Pi(t) q,\qquad d^* = -\Pi q \;\;(\$\text{ per contract}).$$
+$$v(t,q) = u(t) + \tfrac12 q^\top \Pi(t) q \;\;(\text{a cost: expected risk penalty + lean cost}),\qquad d^* = -\Pi q \;\;(\$\text{ per contract}).$$
 
 **Calibration from data**, all in \$ per contract and per year:
 * **Diffusive covariance** $\Omega = G\Sigma_f G^\top$.
@@ -736,8 +737,8 @@ pd.DataFrame({"option": lab, "qty": book.qty, "half-spread ψ": liq.psi.round(2)
 md(r"""
 **Reading.**
 * **The book's tail.** It is net long delta (+6,800 shares), so it loses \$135k on a −10% gap and \$284k on a −20% gap, with a vol shock of +5 / +10 pts. Its jump risk, about \$24.5k/day of standard deviation, is larger than its diffusive risk, about \$18.7k/day.
-* **Deflection.** With the overlay, the optimal lean $d^*$ is **2.4 to 6 times larger** on every line. The sign is always the one that unwinds the position: lean the price down on long lines to attract sellers, and up on short lines.
-* **Soft limits.** The soft risk limits $\psi/\Pi_{ii}$, the position at which the lean reaches the half-spread, are **3 to 48 times tighter**. The biggest changes are on **cheap OTM wings** (10-07 215P, 10-09 245C, 10-16 255C). Their local Greeks are tiny, so the diffusive model lets you hold thousands of them, but a 10–20% gap moves them by multiples of their price. This is exactly the risk the overlay exists to price.
+* **Deflection.** With the overlay, the optimal lean $d^*$ is **2.4 to 6.2 times larger** on every line. The sign is always the one that unwinds the position: lean the price down on long lines to attract sellers, and up on short lines.
+* **Soft limits.** The soft risk limits $\psi/\Pi_{ii}$, the position at which the lean reaches the half-spread, are **2.7 to 48 times tighter**. The biggest changes are on **cheap OTM wings** (10-07 215P, 10-09 245C, 10-16 255C). Their local Greeks are tiny, so the diffusive model lets you hold thousands of them, but a 10–20% gap moves them by multiples of their price. This is exactly the risk the overlay exists to price.
 
 ## Validation (deliverable 3)
 
@@ -837,7 +838,7 @@ md(r"""
 **Buys**
 * **Tail risk priced continuously.** The deflection leans against tail-heavy inventory at every position size, instead of a hard stress limit that only bites at the boundary.
 * **Portfolio aware.** $\Omega_J$ is built from full revaluation of the actual book, so offsetting tail exposures across strikes (e.g. long and short puts) are netted, and concentrated wing risk is penalised. A Greek-only penalty cannot do that for ±10–20% moves.
-* **No new machinery.** It is the same Riccati with $\gamma\Omega \to \gamma\Omega + \gamma_J\Omega_J$. It solves in a fraction of a second for 15 options, and the value function still prices any new trade: accept $\delta q$ if $E + v(q+\delta q) \ge v(q)$.
+* **No new machinery.** It is the same Riccati with $\gamma\Omega \to \gamma\Omega + \gamma_J\Omega_J$. It solves in a fraction of a second for 15 options, and the value function still prices any new trade. Since $v$ is a **cost** (expected risk penalty plus lean cost, minimised), a trade is worth doing only if its edge pays for the extra cost: accept $\delta q$ if $E \ge v(t,q+\delta q) - v(t,q) = q^\top\Pi\,\delta q + \tfrac12\delta q^\top\Pi\,\delta q$. (Lecture 4 §7 writes $E + V(q+\delta q) \ge V(q)$, which is the right rule only if $V$ is a value to maximise; with $V = u + \tfrac12 q^\top\Pi q$ defined as a minimised cost the sign must be flipped.)
 
 **Costs**
 * **More parameters, the hard-to-calibrate kind.** Jump sizes, the vol shock per jump, intensities and $\gamma_J$. One month of data gives the gap variance, but not its split between ±10% and ±20%, which we set to ¾ / ¼ by assumption.
@@ -1084,7 +1085,15 @@ fig.update_xaxes(title_text="s"); fig.update_yaxes(title_text="τ (d)")
 fig.show()
 """)
 
+KERNEL = {"display_name": "Python (dev)", "language": "python", "name": "dev"}
+HERE_NB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 nb = nbf.v4.new_notebook(cells=cells)
-nb.metadata["kernelspec"] = {"display_name": "Python (dev)", "language": "python", "name": "dev"}
-nbf.write(nb, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "MTH9871_HW4_Laferte_Smalhout.ipynb"))
+nb.metadata["kernelspec"] = KERNEL
+nbf.write(nb, os.path.join(HERE_NB, "MTH9871_HW4_Laferte_Smalhout.ipynb"))
+
+# same notebook without the cross-sectional PCA section (section 4), in case it is not kept
+cut = next(i for i, c in enumerate(cells) if c.cell_type == "markdown" and c.source.startswith("# 4. Cross-sectional"))
+nb_short = nbf.v4.new_notebook(cells=cells[:cut])
+nb_short.metadata["kernelspec"] = KERNEL
+nbf.write(nb_short, os.path.join(HERE_NB, "MTH9871_HW4_Laferte_Smalhout_noPCA.ipynb"))
 print("written")

@@ -3,6 +3,7 @@
 !/.gitignore
 !/README.md
 !/MTH9871_HW4_Laferte_Smalhout.ipynb
+!/MTH9871_HW4_Laferte_Smalhout_noPCA.ipynb
 !/hw4/
 
 # never commit data or caches
