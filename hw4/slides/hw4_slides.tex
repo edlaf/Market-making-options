@@ -23,19 +23,22 @@
 
 % ------------------------------------------------------------------------------------------
 \begin{frame}{1. An arbitrage-free NVDA surface to mark the book}
+  \begin{center}
+    \includegraphics[width=0.9\linewidth]{surface.png}
+  \end{center}
+  \vspace{-6pt}
+  \footnotesize
   \begin{columns}[T]
-    \column{0.36\textwidth}
-    \small
+    \column{0.49\textwidth}
     \begin{itemize}
-      \item OPRA 1-min snapshots, NVDA, 12 expiries (1--50 days).
-      \item Cubic B-spline in $s=k/(\sigma_{ATM}\sqrt\tau)$, convex QP: positivity, wing slopes, Roger Lee bound, roughness penalty; weights $=1/$bid-ask.
-      \item \textbf{Calendar arbitrage}: fit shortest expiry first, then penalise
-      $\lambda_j\big[(w_{j-1}-w_j)_+\big]^2$ with $\lambda_j=\lambda_0\sqrt{\tau_j/\tau_1}$.
-      \item Result: 96.7\% of quotes inside bid/ask, max calendar violation $4\cdot10^{-8}$, Durrleman $g\ge0$, calls monotone \& convex.
+      \item OPRA 1-min snapshots, 12 expiries (1--50 days). Cubic B-spline in $s=k/(\sigma_{ATM}\sqrt\tau)$, convex QP: positivity, wing slopes, Roger Lee bound, roughness; weights $=1/$bid-ask.
+      \item \textbf{Calendar}: fit the shortest expiry first, then penalise $\lambda_j[(w_{j-1}-w_j)_+]^2$, $\lambda_j=\lambda_0\sqrt{\tau_j/\tau_1}$.
     \end{itemize}
-    \column{0.62\textwidth}
-    \includegraphics[width=\linewidth]{surface.png}
-    \scriptsize Implied vol can \emph{fall} with maturity (Monday expiries contain a weekend); what must rise is $\sigma\sqrt\tau$.
+    \column{0.49\textwidth}
+    \begin{itemize}
+      \item 96.7\% of quotes inside bid/ask, max calendar violation $4\cdot10^{-8}$, Durrleman $g\ge0$, calls monotone \& convex.
+      \item $\sigma$ itself may \emph{fall} with maturity (Monday expiries contain a weekend); what must rise is $\sigma\sqrt\tau$ --- and it does.
+    \end{itemize}
   \end{columns}
 \end{frame}
 
@@ -62,8 +65,7 @@
 
 % ------------------------------------------------------------------------------------------
 \begin{frame}{3. Part 1 --- PnL through the day: unhedged vs delta-hedged}
-  \centering
-  \includegraphics[width=0.92\linewidth]{pnl_day.png}\\[2pt]
+  \begin{center}\includegraphics[width=0.9\linewidth]{pnl_day.png}\end{center}\vspace{-8pt}
   \small
   \begin{itemize}
     \item Both start at the entry edge ($-\$2{,}423$: spread crossed $+$ fees, booked once).
@@ -74,8 +76,7 @@
 
 % ------------------------------------------------------------------------------------------
 \begin{frame}{4. Q1/Q3 --- PnL decomposition hour by hour}
-  \centering
-  \includegraphics[width=0.95\linewidth]{decomposition.png}\\[0pt]
+  \begin{center}\includegraphics[width=0.92\linewidth]{decomposition.png}\end{center}\vspace{-8pt}
   \small
   \begin{itemize}
     \item \textbf{Unhedged}: Delta is $\approx106\%$ of the PnL variance --- every hour is a spot bet.
@@ -146,8 +147,7 @@
 
 % ------------------------------------------------------------------------------------------
 \begin{frame}{7. Does the control pay off? Monte-Carlo of the book over 5 days}
-  \centering
-  \includegraphics[width=0.95\linewidth]{mc.png}\\[0pt]
+  \begin{center}\includegraphics[width=0.92\linewidth]{mc.png}\end{center}\vspace{-8pt}
   \footnotesize
   10{,}000 paths, 15-min steps: calibrated diffusion $+$ $\pm10/20\%$ jumps, random client flow, lean $d^*=-\Pi q$ (implicit step), lean cost $l\,d^2dt$ deducted.
   \begin{itemize}
@@ -160,7 +160,9 @@
 \begin{frame}{8. Validation, what it buys, what it costs}
   \begin{columns}[T]
     \column{0.42\textwidth}
+    \centering
     \includegraphics[width=\linewidth]{validation.png}\\
+    \raggedright
     \scriptsize
     $\eta_J\to0$: $\|\Pi_J-\Pi_{diff}\|\to0$ ($5\cdot10^{-15}$ at 0); slope $\tfrac12$ because $\Omega$ has rank 3 for 15 options, slope 1 with full-rank $\Omega$ (0.98). Near horizon $\Pi\approx A(T-t)$ ($2\cdot10^{-3}$); steady state $\Pi_{ss}=L^{-\frac12}(L^{\frac12}AL^{\frac12})^{\frac12}L^{-\frac12}$ within 0.6\%.
     \column{0.56\textwidth}

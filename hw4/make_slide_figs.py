@@ -26,24 +26,54 @@ states = load_states(DAY)
 T0 = min(states)
 book = random_book(states[T0])
 
-# 1. smiles + sigma sqrt(tau) ------------------------------------------------------------
-st = states[pd.Timestamp("2026-10-01 11:15")]
+# 1. 3-D surface of sigma sqrt(tau) + term structure ---------------------------------------
+from mpl_toolkits.mplot3d import Axes3D  # noqa: E402,F401
+from surface_panel import load_day  # noqa: E402
+from market_data import build_slices  # noqa: E402
+WHEN = pd.Timestamp("2026-10-01 11:15")
+st = states[WHEN]
 exps = [e for e in sorted(k for k in st if isinstance(k, pd.Timestamp))]
-fig, ax = plt.subplots(1, 2, figsize=(8.6, 3.0))
-cm = plt.cm.Blues(np.linspace(0.35, 1, len(exps)))
-for e, c in zip(exps, cm):
+raw = load_day("NVDA", DAY)
+mkt = {d["expiration"]: d for d in build_slices(raw[raw.quote_datetime == WHEN], exps, s_max=3.75, r=0.04,
+                                                 max_vol_spread=0.10, rel_vol_spread=0.25)}
+KG = np.arange(160.0, 330.0 + 0.5, 1.0)
+TD = np.array([st[e][0].tau for e in exps]) * 365
+Z = np.full((len(exps), len(KG)), np.nan)
+for j, e in enumerate(exps):
     f, F = st[e]
-    k = np.linspace(*f.k_range, 200)
-    ax[0].plot(F * np.exp(k), f.vol_k(k), color=c, lw=1.4)
-ax[0].set_xlabel("strike K"); ax[0].set_ylabel("implied vol"); ax[0].set_title("NVDA smiles, 2026-10-01 11:15 (all expiries)")
-ax[0].yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0))
+    k = np.log(KG / F)
+    m = (k >= f.k_range[0]) & (k <= f.k_range[1])
+    Z[j, m] = np.sqrt(f.total_var_k(k[m]))                        # sigma sqrt(tau) = sqrt(w)
+fig = plt.figure(figsize=(9.6, 3.9))
+ax3 = fig.add_axes([-0.04, -0.06, 0.62, 1.08], projection="3d")
+Kx, Ty = np.meshgrid(KG, TD)
+ax3.plot_surface(Kx, Ty, np.ma.masked_invalid(Z) * 100, cmap="Blues", vmin=-4, vmax=np.nanmax(Z) * 100,
+                 edgecolor="none", alpha=0.75, rstride=1, cstride=1, antialiased=True)
+cmap_l = plt.cm.Blues(np.linspace(0.45, 1, len(exps)))
+for j, e in enumerate(exps):
+    f, F = st[e]
+    kk = np.linspace(max(f.k_range[0], np.log(KG[0] / F)), min(f.k_range[1], np.log(KG[-1] / F)), 120)
+    ax3.plot(F * np.exp(kk), np.full_like(kk, f.tau * 365), np.sqrt(f.total_var_k(kk)) * 100, color=cmap_l[j], lw=1.4)
+    d = mkt.get(e)
+    if d is not None:
+        m = (d["K"] >= KG[0]) & (d["K"] <= KG[-1])
+        ax3.scatter(d["K"][m], np.full(m.sum(), d["tau"] * 365), d["vol_mid"][m] * np.sqrt(d["tau"]) * 100,
+                    s=1.5, color="black", depthshade=False)
+ax3.set_box_aspect((1.5, 1.2, 0.9))
+ax3.set_xlabel("strike K", fontsize=8, labelpad=0); ax3.set_ylabel("τ (days)", fontsize=8, labelpad=0)
+ax3.set_zlabel("σ√τ (%)", fontsize=8, labelpad=0)
+ax3.tick_params(labelsize=7, pad=0)
+ax3.view_init(elev=24, azim=-122)
+ax3.set_title("NVDA total std. dev. σ√τ (K, τ) — fitted smiles, dots = market mids", fontsize=9, y=0.98)
+ax2 = fig.add_axes([0.66, 0.16, 0.32, 0.68])
 for kv, c in zip([-0.10, -0.05, 0.0, 0.05], [GREY, TEAL, BLUE, GOLD]):
     pts = [(st[e][0].tau * 365, np.sqrt(st[e][0].total_var_k([kv])[0])) for e in exps if st[e][0].k_range[0] <= kv <= st[e][0].k_range[1]]
     x, y = zip(*pts)
-    ax[1].plot(x, y, "o-", color=c, lw=3 if kv == 0 else 1.3, ms=3, label=f"k = {kv:+.2f}")
-ax[1].set_xlabel("τ (days)"); ax[1].set_ylabel("σ√τ"); ax[1].set_title("σ√τ rises with maturity: no calendar arb.")
-ax[1].yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0)); ax[1].legend(fontsize=7)
-fig.tight_layout(); fig.savefig(os.path.join(OUT, "surface.png")); plt.close(fig)
+    ax2.plot(x, y, "o-", color=c, lw=3 if kv == 0 else 1.3, ms=3, label=f"k = {kv:+.2f}")
+ax2.set_xlabel("τ (days)"); ax2.set_ylabel("σ√τ")
+ax2.set_title("σ√τ rises with maturity at fixed k:\nno calendar arbitrage", fontsize=8)
+ax2.yaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0, decimals=0)); ax2.legend(fontsize=7)
+fig.savefig(os.path.join(OUT, "surface.png")); plt.close(fig)
 
 # 2. PnL through the day: unhedged vs delta-hedged, spot below -----------------------------
 from pnl_attribution import entry_edge, inputs, bs, R, Q  # noqa: E402
