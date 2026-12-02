@@ -1,0 +1,156 @@
+% frames shared by both decks (surface, Part 1, Part 2)
+% ==========================================================================================
+\begin{frame}{1. An arbitrage-free NVDA surface to mark the book}
+  \begin{center}\includegraphics[width=0.64\linewidth]{surface.png}\end{center}
+  \vspace{-12pt}
+  \footnotesize
+  \begin{columns}[T]
+    \column{0.49\textwidth}
+    \begin{itemize}
+      \item Cubic B-spline in $s=k/(\sigma_{ATM}\sqrt\tau)$, convex QP: positivity, wing slopes, Roger Lee bound, roughness; weights $1/$bid-ask.
+      \item \textbf{Calendar}: shortest expiry first, then penalty $\lambda_j[(w_{j-1}-w_j)_+]^2$, $\lambda_j=\lambda_0\sqrt{\tau_j/\tau_1}$.
+    \end{itemize}
+    \column{0.49\textwidth}
+    \begin{itemize}
+      \item 96.7\% of quotes inside bid/ask; calendar violation $\le4\cdot10^{-8}$; Durrleman $g\ge0$; calls monotone \& convex.
+    \end{itemize}
+  \end{columns}
+  \takeaway{$\sigma$ may fall with maturity (Monday expiries contain a weekend) --- what must rise is $\sigma\sqrt\tau$, and it does everywhere.}
+\end{frame}
+
+% ==========================================================================================
+\begin{frame}{2. Part 1 --- book, fees and the attribution buckets}
+  \footnotesize
+  \begin{columns}[T]
+    \column{0.40\textwidth}
+    \textbf{Book.} 15 NVDA options (placeholder weights, fixed seed), calls \& puts, 6--50 days, $\pm5$--$50$ contracts. Traded at 09:45 at bid/ask, marked every 5\,min on the fitted surface.\\[5pt]
+    \textbf{Pricing.} BS with carry, $F=Se^{(r-q-b)\tau}$, one borrow $b$ per expiry per day; the same $F$ locates the strike on the surface and prices it.\\[5pt]
+    \textbf{Fees once.} $E=(tv-p)\,\delta q-\text{fee}\,|\delta q|$ $\Rightarrow$ reported PnL is \emph{net}; fees live only in the Edge bucket ($-\$2{,}420$).
+    \column{0.58\textwidth}
+    \renewcommand{\arraystretch}{1.15}
+    \begin{tabular}{@{}ll@{}}
+      \toprule
+      Bucket & Per 5-min step \\
+      \midrule
+      Delta & $\Delta\,dS$\\
+      Gamma: implied $-$ realised & $\tfrac12\Gamma(dS^2-\sigma^2S^2dt)$\\
+      Theta: forward / financing & $(rV-(r-q-b)S\Delta)\,dt$\\
+      Vega: level / skew / kurtosis & vega $\times$ smile change on $1,s,s^2$\\
+      Vega: shape, smile roll & vega $\times$ rest; slide along the old smile\\
+      Vanna, Volga & $\text{vanna}\,dS\,d\sigma$, $\tfrac12\text{volga}\,d\sigma^2$\\
+      Rho, Borrow, Dividend & $\partial_rV\,dr$, $\partial_bV\,db$, $\partial_qV\,dq$\\
+      \bottomrule
+    \end{tabular}
+  \end{columns}
+  \takeaway{Gamma/Theta are split with the \emph{full} carry identity $\Theta+(r-q-b)S\Delta+\tfrac12\sigma^2S^2\Gamma=rV$, and the vol change is split \emph{exactly}: nothing leaks between buckets.}
+\end{frame}
+
+% ==========================================================================================
+\begin{frame}{3. PnL through the day --- unhedged vs delta-hedged}
+  \begin{center}\includegraphics[width=0.82\linewidth]{pnl_day.png}\end{center}
+  \vspace{-12pt}
+  \footnotesize
+  \begin{itemize}
+    \item Both start at the entry edge ($-\$2{,}420$). Unhedged swings by up to $\$15$k with the spot (net $+6{,}800$ shares of delta); delta-hedged stays within a few hundred dollars.
+  \end{itemize}
+  \takeaway{once delta is hedged, what is left is vol-surface risk --- the next slide shows which part.}
+\end{frame}
+
+% ==========================================================================================
+\begin{frame}{4. Q1 / Q3 --- PnL decomposition hour by hour}
+  \begin{center}\includegraphics[width=0.78\linewidth]{decomposition.png}\end{center}
+  \vspace{-12pt}
+  \footnotesize
+  \begin{itemize}
+    \item \textbf{Unhedged}: Delta $\approx106\%$ of PnL variance --- every hour is a spot bet.
+    \item \textbf{Delta-hedged}: skew 34\%, level 30\%, smile roll 31\%; Gamma only 2\%, Theta negligible intraday.
+  \end{itemize}
+  \takeaway{skew and spot--vol matter as much as the vol level: the risk to control is a \emph{joint spot/vol move} --- at its worst, a gap.}
+\end{frame}
+
+% ==========================================================================================
+\begin{frame}{5. Q2 --- the reconciliation residual, and the leak we found}
+  \begin{columns}[c]
+    \column{0.50\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{residual.png}
+    \column{0.48\textwidth}
+    \footnotesize
+    \textbf{Diagnosis}: revalue one input at a time vs its Taylor bucket (\$, day).\\[3pt]
+    \centering
+    \begin{tabular}{lrr}
+      \toprule
+      & full reval & Taylor \\
+      \midrule
+      spot & 2853.73 & 2853.38 \\
+      time & $-344.07$ & $-344.09$ \\
+      vol & $-379.40$ & $-379.38$ \\
+      \alert{borrow} & \alert{1318.59} & \alert{1178.72} \\
+      \bottomrule
+    \end{tabular}\\[5pt]
+    \raggedright
+    Parity forward of American options is noisy $\Rightarrow$ implied borrow jumps $-2\%\to+6\%$ in 5\,min: a fake risk factor. \textbf{Fix}: one borrow per expiry per day.
+  \end{columns}
+  \takeaway{residual $-\$212$ (22\% of hedged PnL) $\;\to\;$ \alert{$-\$0.36$ over the day}; worst 5-min step $\$0.70$ vs step PnL st.dev.\ $\$219$. What remains is 3rd order.}
+\end{frame}
+
+% ==========================================================================================
+\begin{frame}{6. Part 2 --- why a jump overlay (extension C)}
+  \begin{columns}[T]
+    \column{0.48\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{gaps.png}\\[2pt]
+    \raggedright\scriptsize
+    50--75\% of the daily variance arrives in overnight gaps (VIX excluded: its ``spot'' is a rolling future). Max NVDA gap 4.1\%; 5-min kurtosis $>100$.
+    \column{0.50\textwidth}
+    \footnotesize
+    \textbf{Matrix Riccati for the whole book} ($q\in\mathbb R^{15}$)
+    \[
+      \Pi'+\gamma\Omega+\gamma_J\Omega_J-\Pi L\Pi=0,\quad \Pi(T)=0,\quad d^*=-\Pi q
+    \]
+    \vspace{-8pt}
+    \begin{itemize}
+      \item $\Omega=G\Sigma_fG^\top$: exposures to spot, ATM level, slope; intraday covariance.
+      \item $\Omega_J=\sum_m\eta_m\tfrac12(J_{m+}J_{m+}^\top+J_{m-}J_{m-}^\top)$, $J$ by \textbf{full revaluation} at $\pm10\%,\pm20\%$ with $d\sigma=-0.5\times$jump.
+      \item $\eta$ from data: $0.273^2-0.186^2=0.040$/yr $\Rightarrow$ $\eta_{10}=3.0$, $\eta_{20}=0.25$/yr.
+      \item $L$ = OPRA volume / half-spread; $\gamma_J=5\gamma$.
+    \end{itemize}
+  \end{columns}
+  \takeaway{the market is very volatile --- in \emph{gaps}, not in diffusion. A Gaussian penalty calibrated intraday misses exactly the risk that hurts a short-gamma market maker.}
+\end{frame}
+
+% ==========================================================================================
+\begin{frame}{7. Does the control pay off? Monte-Carlo of the book over 5 days}
+  \begin{center}\includegraphics[width=0.76\linewidth]{mc.png}\end{center}
+  \vspace{-12pt}
+  \footnotesize
+  \begin{itemize}
+    \item 10{,}000 paths, 15-min steps: diffusion $+$ $\pm10/20\%$ jumps, random client flow, lean $d^*=-\Pi q$ (implicit step), lean cost $l\,d^2dt$ deducted.
+    \item ES 1\% (hedged): no control $\$2.0$M $\to$ diffusive $\$0.72$M $\to$ \alert{jump overlay $\$0.27$M}; std $\$351$k $\to$ $\$145$k $\to$ $\$51$k. Same ranking unhedged.
+  \end{itemize}
+  \takeaway{$\approx\$1.5$k of lean over 5 days buys a 60\% smaller tail than the diffusive control. Hedging and risk control are complements.}
+\end{frame}
+
+% ==========================================================================================
+\begin{frame}{8. Validation --- and what it costs}
+  \begin{columns}[T]
+    \column{0.44\textwidth}
+    \centering
+    \includegraphics[width=0.85\linewidth]{validation.png}\\
+    \raggedright\scriptsize
+    $\eta_J\to0$: gap $\to0$ ($5\cdot10^{-15}$ at 0). Slope $\tfrac12$: $\Pi\sim\sqrt A$ and $\Omega$ has rank 3 for 15 options; slope 1 (0.98) with full-rank $\Omega$. Near horizon $\Pi\approx A(T-t)$ ($2\cdot10^{-3}$); steady state within 0.6\%.
+    \column{0.54\textwidth}
+    \footnotesize
+    \textbf{Buys}
+    \begin{itemize}
+      \item Tail risk priced continuously; soft limits $2.7$--$48\times$ tighter on cheap OTM wings.
+      \item Portfolio-aware; same Riccati, $<1$\,s; risk cost $C(q)=\tfrac12q^\top\Pi q$ $\Rightarrow$ accept $\delta q$ iff $E\ge C(q+\delta q)-C(q)$.
+    \end{itemize}
+    \textbf{Costs}
+    \begin{itemize}
+      \item Jump sizes, vol shock, $\eta$ split, $\gamma_J$: hard to calibrate on one month.
+      \item $\Omega_J$ moves with book and spot; scenario blind spots ($\pm15\%$) $\Rightarrow$ keep hard limits.
+    \end{itemize}
+  \end{columns}
+  \takeaway{the overlay collapses to the diffusive Riccati in every limit we can check --- and the Monte-Carlo shows it is worth its extra parameters.}
+\end{frame}

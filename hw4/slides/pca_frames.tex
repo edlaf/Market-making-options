@@ -1,0 +1,56 @@
+% frames only in the PCA deck
+% ==========================================================================================
+\begin{frame}{9. Cross-section: 8 vol surfaces, 3 common factors}
+  \begin{center}\includegraphics[width=0.72\linewidth]{pca_factors.png}\end{center}
+  \vspace{-10pt}
+  \footnotesize
+  \begin{itemize}
+    \item NVDA, TSLA, NFLX, GME, SPY, QQQ, SPX, VIX; 23 days (Sep 1 -- Oct 2), every 5\,min: 13{,}800 fitted surfaces projected on 9 sns points $\times$ 5 constant maturities (no extrapolation).
+    \item Log-vol, demeaned and scaled per name; smoothed PCA (roughness penalty on the loadings, $\alpha=0.1$), EM for missing points.
+  \end{itemize}
+  \takeaway{3 factors --- level (72\%), term slope (12\%), skew (8\%) --- explain 91\% of how the 8 surfaces move.}
+\end{frame}
+
+% ==========================================================================================
+\begin{frame}{10. Residuals: size and mean reversion}
+  \footnotesize
+  \begin{columns}[c]
+    \column{0.55\textwidth}
+    \centering
+    \begin{tabular}{lrrr}
+      \toprule
+      & resid.\ st.dev & $R^2$ of & median \\
+      & (vol pts) & 3 factors & half-life \\
+      \midrule
+      SPX & 0.18 & 97\% & 7.6\,h \\
+      SPY & 0.21 & 96\% & 2.1\,h \\
+      QQQ & 0.27 & 95\% & 4.2\,h \\
+      NVDA & 0.42 & 94\% & 2.2\,h \\
+      TSLA & 1.03 & 76\% & 11.9\,h \\
+      NFLX & 1.71 & 76\% & 15.6\,h \\
+      GME & 1.09 & 97\% & 1.0\,h \\
+      VIX & 1.66 & 92\% & 0.7\,h \\
+      \bottomrule
+    \end{tabular}
+    \column{0.43\textwidth}
+    \begin{itemize}
+      \item Index residuals are about the size of their bid/ask; single names and VIX leave 0.4--1.7 vol pts.
+      \item TSLA / NFLX: earnings bumps move independently of the common factors ($R^2\approx76\%$).
+      \item Reversion takes \textbf{hours to days}, not minutes (two days of data had suggested minutes: fit noise).
+      \item In-sample numbers $\Rightarrow$ the strategy is tested walk-forward.
+    \end{itemize}
+  \end{columns}
+  \takeaway{there is something to trade on single names, but on an hours-to-days horizon and against wide spreads.}
+\end{frame}
+
+% ==========================================================================================
+\begin{frame}{11. The RV strategy, out-of-sample}
+  \begin{center}\includegraphics[width=0.84\linewidth]{strategy.png}\end{center}
+  \vspace{-10pt}
+  \footnotesize
+  \begin{itemize}
+    \item Walk-forward: model on the previous 10 days, 13 test days. $z=r/\text{sd}$; up to 10 positions; costs = half bid/ask in vol at entry \emph{and} exit.
+    \item Flat at close loses (A--C). Ranking by edge net of cost and holding $\le3$ days wins: \alert{E $+0.59$ vol pt/trade, $t=2.8$}.
+  \end{itemize}
+  \takeaway{a signal, not yet a strategy: the edge needs the 3 factors hedged (red bars: $\approx-2$ without), half the trades are NFLX, 13 days only.}
+\end{frame}

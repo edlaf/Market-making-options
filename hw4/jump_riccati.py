@@ -3,7 +3,8 @@ Part 2 (C) — tail-risk jump overlay on the multi-option Riccati risk control.
 
 Lecture 4, eq. (6.16) + (9.2), for a book of N options on one underlying:
     Pi'(t) + gamma Omega(t) + gamma_J Omega_J(t) - Pi(t) L(t) Pi(t) = 0,   Pi(T) = 0
-    value function  v(t, q) = u(t) + 1/2 q' Pi(t) q,   optimal deflection  d* = -Pi q   ($ per contract)
+    risk cost  C(t, q) = 1/2 q' Pi(t) q  (the lecture's value function V = u(t) + C is a minimised cost),
+    optimal deflection  d* = -Pi q   ($ per contract);  accept a trade dq iff  E >= C(t, q+dq) - C(t, q)
 
 Calibration (all in $ per contract, time in years):
     Omega   = G Sigma_f G'          diffusive covariance of option values per year

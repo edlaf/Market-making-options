@@ -1,0 +1,20 @@
+% shared preamble of both decks
+\documentclass[aspectratio=169,10pt]{beamer}
+\usetheme{Madrid}
+\setbeamertemplate{navigation symbols}{}
+\usepackage{amsmath,amssymb,booktabs,graphicx}
+\graphicspath{{figs/}}
+\setbeamercolor{alerted text}{fg=red!75!black}
+
+% one-sentence conclusion box at the bottom of each slide
+\newcommand{\takeaway}[1]{%
+  \vspace{2pt}
+  \begin{block}{Takeaway}\small #1\end{block}}
+
+\title[Risk Management in Practice]{Risk Management in Practice}
+\providecommand{\decksubtitle}{PnL attribution that reconciles \& a tail-risk jump overlay}
+\subtitle{\decksubtitle}
+\author[Laferte, Smalhout]{Laferte \and Smalhout}
+\institute[MTH 9871]{MTH 9871 --- Market Making \\ Exercise Lecture 4}
+\date[Dec 2026]{December 2026}
+

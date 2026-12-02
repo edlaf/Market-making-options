@@ -669,7 +669,8 @@ A Gaussian quadratic penalty, calibrated on intraday moves, under-prices exactly
 
 We work with a book of $N$ options on the same underlying, so $q\in\mathbb R^N$ (lecture eqs. 6.16 + 9.2):
 $$\Pi'(t) + \gamma\,\Omega(t) + \gamma_J\,\Omega_J(t) - \Pi(t) L \Pi(t) = 0,\qquad \Pi(T)=0,$$
-$$v(t,q) = u(t) + \tfrac12 q^\top \Pi(t) q \;\;(\text{a cost: expected risk penalty + lean cost}),\qquad d^* = -\Pi q \;\;(\$\text{ per contract}).$$
+$$\text{risk cost}\quad C(t,q) = \tfrac12 q^\top \Pi(t) q,\qquad d^* = -\Pi q \;\;(\$\text{ per contract}).$$
+(The lecture's value function is $V = u(t) + C(t,q)$, a *minimised cost*; $u$ does not depend on $q$, so only $C$ matters for decisions.)
 
 **Calibration from data**, all in \$ per contract and per year:
 * **Diffusive covariance** $\Omega = G\Sigma_f G^\top$.
@@ -838,7 +839,7 @@ md(r"""
 **Buys**
 * **Tail risk priced continuously.** The deflection leans against tail-heavy inventory at every position size, instead of a hard stress limit that only bites at the boundary.
 * **Portfolio aware.** $\Omega_J$ is built from full revaluation of the actual book, so offsetting tail exposures across strikes (e.g. long and short puts) are netted, and concentrated wing risk is penalised. A Greek-only penalty cannot do that for ±10–20% moves.
-* **No new machinery.** It is the same Riccati with $\gamma\Omega \to \gamma\Omega + \gamma_J\Omega_J$. It solves in a fraction of a second for 15 options, and the value function still prices any new trade. Since $v$ is a **cost** (expected risk penalty plus lean cost, minimised), a trade is worth doing only if its edge pays for the extra cost: accept $\delta q$ if $E \ge v(t,q+\delta q) - v(t,q) = q^\top\Pi\,\delta q + \tfrac12\delta q^\top\Pi\,\delta q$. (Lecture 4 §7 writes $E + V(q+\delta q) \ge V(q)$, which is the right rule only if $V$ is a value to maximise; with $V = u + \tfrac12 q^\top\Pi q$ defined as a minimised cost the sign must be flipped.)
+* **No new machinery.** It is the same Riccati with $\gamma\Omega \to \gamma\Omega + \gamma_J\Omega_J$. It solves in a fraction of a second for 15 options, and the risk cost still prices any new trade: a trade is worth doing only if its edge pays for the extra risk cost, accept $\delta q$ if $E \ge C(t,q+\delta q) - C(t,q) = q^\top\Pi\,\delta q + \tfrac12\delta q^\top\Pi\,\delta q$. (Lecture 4 §7 writes $E + V(q+\delta q) \ge V(q)$, which is the right rule only for a value to *maximise*; with $V = u + C$ a minimised cost, the sign must be flipped.)
 
 **Costs**
 * **More parameters, the hard-to-calibrate kind.** Jump sizes, the vol shock per jump, intensities and $\gamma_J$. One month of data gives the gap variance, but not its split between ±10% and ±20%, which we set to ¾ / ¼ by assumption.
@@ -1085,13 +1086,115 @@ fig.update_xaxes(title_text="s"); fig.update_yaxes(title_text="τ (d)")
 fig.show()
 """)
 
+
+md(r"""
+# 5. Relative-value strategy on the factor residuals (walk-forward)
+
+Section 4 showed residuals that are sizeable for single names and VIX, and that revert over hours to days, but measured **in-sample**. Here we ask the only question that matters: **would trading them have made money out-of-sample, after costs?**
+
+**Signal: no look-ahead.** For each test day $d$, the per-name means, scales, the 3 smoothed-PCA loadings and the residual standard deviations are estimated on the **10 previous days only** (`hw4/rv_signal.py`). Then, at every 5-minute snapshot of day $d$, each surface is projected on the 3 factors and gives
+$$z_{i,t}(g) = \frac{r_{i,t}(g)}{\text{sd}_i(g)},$$
+the residual divided by its usual size. That leaves 13 test days, from 2026-09-16 to 2026-10-02.
+
+**Trades** are taken on grid points (constant-maturity, constant-sns vol), 1 vega each.
+* **Entry**: open the best candidates, up to 10 open positions. Sell vol when $z > 0$ (rich), buy it when $z < 0$.
+* **Exit**: when $|z| \le 0.5$, at the close, or after at most 3 days, depending on the variant.
+* **Costs**: half the bid/ask in vol, paid at entry **and** at exit. It is measured on real quotes, per name and per $|s|$ bucket. It ranges from 0.04 vol points (SPX ATM) to 2–5 vol points (GME, VIX).
+* **PnL**, in vol points:
+  * **factor-hedged** $= -\text{sign}(z)\,\Delta r\,\sigma$ assumes the 3 factor exposures are hedged at no cost;
+  * **raw** $= -\text{sign}(z)\,\Delta\sigma$ is the PnL without any factor hedge.
+
+**Variants.**
+* Ranking by $|z|$ or by the **expected edge net of cost**, $|r|\sigma - 2\times$half-spread $>0$.
+* All 8 names, or without GME/VIX.
+* Flat at every close, or held overnight for up to 3 days.
+""")
+
+code(r"""
+import os, sys
+sys.path.insert(0, "strategy")
+from backtest_rv import backtest, half_spreads
+from rv_signal import walk_forward
+SIG_F, HS_F = "strategy/signal.parquet", "strategy/half_spreads.csv"
+if os.path.exists(SIG_F):
+    sig = pd.read_parquet(SIG_F)
+else:                                    # first run: walk-forward model, a few minutes
+    sig = walk_forward(panel); sig.to_parquet(SIG_F)
+hs = pd.read_csv(HS_F, index_col=0) if os.path.exists(HS_F) else half_spreads()
+print(f"walk-forward signal: {sig.time.nunique()} snapshots on {pd.to_datetime(sig.time).dt.normalize().nunique()} test days")
+display(hs.round(2).rename_axis("half-spread (vol pts) by |s| bucket"))
+
+X_ = ("GME", "VIX")
+VARIANTS = {
+    "A  top |z|, all names, flat at close": dict(),
+    "B  top |z|, no GME/VIX, flat at close": dict(exclude=X_),
+    "C  top edge net of cost, all names, flat at close": dict(rank="edge"),
+    "D  top edge, all names, held ≤3 days": dict(rank="edge", overnight=True),
+    "E  top edge, no GME/VIX, held ≤3 days": dict(rank="edge", exclude=X_, overnight=True),
+    "F  top edge, |z|≥3, no GME/VIX, held ≤3 days": dict(rank="edge", exclude=X_, overnight=True, z_in=3.0),
+}
+trades = {k: backtest(sig, panel, hs, **kw) for k, kw in VARIANTS.items()}
+rows = []
+for k, tr in trades.items():
+    x = tr.resid_net
+    d = tr.groupby(pd.to_datetime(tr.t_out).dt.date).resid_net.sum()
+    rows.append({"variant": k, "trades": len(tr), "reverted": (tr.reason == "revert").mean(), "hit (gross)": (tr.resid_pnl > 0).mean(),
+                 "gross / trade": tr.resid_pnl.mean(), "cost / trade": tr.cost.mean(),
+                 "net / trade, factor-hedged": x.mean(), "t-stat": x.mean() / (x.std() / np.sqrt(len(x))),
+                 "net / trade, raw (no factor hedge)": tr.raw_net.mean(), "total net, factor-hedged": x.sum(),
+                 "winning days": (d > 0).mean(), "median hold (h)": tr.minutes.median() / 60})
+strat = pd.DataFrame(rows).set_index("variant")
+strat.style.format("{:.2f}").format({"trades": "{:.0f}", "reverted": "{:.0%}", "hit (gross)": "{:.0%}", "winning days": "{:.0%}"})
+""")
+
+code(r"""
+VCOL = dict(zip(VARIANTS, ["#999999", "#c7c7c7", "#edae49", "#8fb0d9", "#1f4e99", "#00798c"]))
+fig = make_subplots(rows=1, cols=2, column_widths=[0.6, 0.4], horizontal_spacing=0.1,
+                    subplot_titles=["Cumulative net PnL, factor-hedged (vol points, 1 vega per trade)",
+                                    "Net PnL per trade: factor-hedged vs raw"])
+for k, tr in trades.items():
+    s = tr.sort_values("t_out")
+    fig.add_trace(go.Scatter(x=pd.to_datetime(s.t_out), y=s.resid_net.cumsum(), mode="lines", name=k,
+                             line=dict(color=VCOL[k], width=2.5 if k.startswith(("D", "E")) else 1.5),
+                             hovertemplate=k + "<br>%{x|%m-%d %H:%M}<br>cum %{y:+.1f} vol pts<extra></extra>"), 1, 1)
+lab = [k.split()[0] for k in VARIANTS]
+fig.add_trace(go.Bar(x=lab, y=strat["net / trade, factor-hedged"], name="factor-hedged", marker_color="#1f4e99",
+                     showlegend=False, hovertemplate="%{x}: %{y:+.2f} vol pts/trade<extra>factor-hedged</extra>"), 1, 2)
+fig.add_trace(go.Bar(x=lab, y=strat["net / trade, raw (no factor hedge)"], name="raw", marker_color="#d1495b",
+                     showlegend=False, hovertemplate="%{x}: %{y:+.2f} vol pts/trade<extra>raw (no factor hedge)</extra>"), 1, 2)
+fig.add_hline(y=0, line=dict(color="black", width=0.8), row=1, col=1)
+fig.add_hline(y=0, line=dict(color="black", width=0.8), row=1, col=2)
+fig.add_annotation(text="blue: factor-hedged · red: no factor hedge", xref="x2 domain", yref="y2 domain", x=0.5, y=1.0,
+                   showarrow=False, font=dict(size=10))
+fig.update_layout(height=500, width=1000, template="plotly_white", barmode="group", legend=dict(orientation="h", y=-0.15))
+fig.show()
+
+best = trades[list(VARIANTS)[4]]
+best.groupby("ticker").agg(trades=("resid_net", "size"), gross=("resid_pnl", "mean"), cost=("cost", "mean"),
+                           net=("resid_net", "mean"), total=("resid_net", "sum")).round(2).rename_axis("variant E, by name")
+""")
+
+md(r"""
+**Result: there is a signal, but it is not yet a strategy.**
+* **Flat at every close, it always loses** (A, B, C). Residuals revert over hours to days (section 4), so an intraday exit pays the round-trip spread before the reversion happens. Ranking by raw $|z|$ (A) is the worst: it picks GME and VIX, where $z$ is large because the residuals are noisy, and the spreads cost 4–6 vol points per round trip.
+* **Ranking by edge net of cost and holding up to 3 days turns it positive** (D, E): about **+0.5 to +0.6 vol points per trade after costs, with a t-stat ≈ 2.7**, and 58–62% winning days.
+* **But three caveats are decisive:**
+  1. **Without the factor hedge, every variant loses** (red bars, about −2 vol points per trade). The edge only exists if the 3 common factors are hedged, which we assumed costless. A real hedge, for example with SPX/SPY/QQQ options, costs spread and leaves basis risk.
+  2. **About half of the trades are NFLX**, around its October earnings bump. Without NFLX, variant E earns only about +0.3 vol points per trade over 22 trades.
+  3. Trades are on **synthetic grid points**, not listed options, and the sample is **13 days**.
+
+**Next steps before trusting it:** hedge the factors explicitly with index options and pay their spread, trade the nearest listed option instead of the grid point, and extend the test to several months.
+""")
+
 KERNEL = {"display_name": "Python (dev)", "language": "python", "name": "dev"}
 HERE_NB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+# Two versions to choose from:
+#   _PCA   : sections 1-5 (surface, Part 1, Part 2, cross-sectional PCA, RV strategy)
+#   _noPCA : sections 1-3 (surface, Part 1, Part 2)
 nb = nbf.v4.new_notebook(cells=cells)
 nb.metadata["kernelspec"] = KERNEL
-nbf.write(nb, os.path.join(HERE_NB, "MTH9871_HW4_Laferte_Smalhout.ipynb"))
+nbf.write(nb, os.path.join(HERE_NB, "MTH9871_HW4_Laferte_Smalhout_PCA.ipynb"))
 
-# same notebook without the cross-sectional PCA section (section 4), in case it is not kept
 cut = next(i for i, c in enumerate(cells) if c.cell_type == "markdown" and c.source.startswith("# 4. Cross-sectional"))
 nb_short = nbf.v4.new_notebook(cells=cells[:cut])
 nb_short.metadata["kernelspec"] = KERNEL
